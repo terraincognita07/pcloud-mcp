@@ -253,6 +253,9 @@ func TestUploadFileMultipart(t *testing.T) {
 		if r.FormValue("folderid") != "7" {
 			t.Errorf("folderid = %q; want 7", r.FormValue("folderid"))
 		}
+		if r.FormValue("renameifexists") != "1" {
+			t.Error("renameifexists not set; pCloud would overwrite a same-named file")
+		}
 		f, hdr, err := r.FormFile("file")
 		if err != nil {
 			t.Fatalf("FormFile: %v", err)
@@ -520,6 +523,9 @@ func TestCopyFile(t *testing.T) {
 		if r.PostForm.Get("fileid") != "5" || r.PostForm.Get("tofolderid") != "9" {
 			t.Errorf("params: fileid=%q tofolderid=%q", r.PostForm.Get("fileid"), r.PostForm.Get("tofolderid"))
 		}
+		if r.PostForm.Get("noover") != "1" {
+			t.Error("noover not set; pCloud would overwrite a same-named file")
+		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"copy.txt","fileid":77,"size":3,"isfolder":false}}`)
 	})
 	md, err := c.CopyFile(context.Background(), 5, 9, "")
@@ -535,6 +541,10 @@ func TestCopyFolder(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/copyfolder") {
 			t.Errorf("endpoint = %s; want copyfolder", r.URL.Path)
+		}
+		_ = r.ParseForm()
+		if r.PostForm.Get("noover") != "1" {
+			t.Error("noover not set; pCloud would overwrite same-named files")
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"CopyDir","folderid":88,"isfolder":true}}`)
 	})

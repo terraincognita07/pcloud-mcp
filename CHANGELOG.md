@@ -3,6 +3,29 @@
 All notable changes to this project are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+- Build toolchain `go1.26.4 → go1.27.5`. `govulncheck` reported 22 stdlib advisories reachable
+  from this code on 1.26.4 (mostly `net/http` and `crypto/tls`, plus two `os.Root` containment
+  escapes: GO-2026-4970 on Unix, GO-2026-6604 on Windows) and none on 1.27.5.
+
+- The Docker build now honours the toolchain pin. The official `golang` image sets
+  `GOTOOLCHAIN=local`, so the pin in `go.mod` had no effect there.
+
+### Changed
+- **Copies and uploads no longer overwrite.** pCloud replaces a same-named file by default.
+  `pcloud_copy_file` / `pcloud_copy_folder` now send `noover` and fail on a conflict;
+  `pcloud_save_text` / `pcloud_upload_file` now send `renameifexists`, so the new file is stored as
+  `name (2).ext` and the returned name says so.
+- MCP Go SDK `v1.6.1 → v1.9.1` and all indirect modules; `golangci-lint` 2.16.0, `govulncheck`
+  1.11.0 (1.1.4 panics on Go 1.27), `gosec` 2.31.0; CI actions `checkout` 7.0.1, `setup-go` 7.0.0, `codecov-action` 7.1.1.
+
+### Fixed
+- HTTP mode answered `403 invalid Host header` behind a TLS reverse proxy on the same machine when
+  the binary ran outside Docker: the SDK's localhost protection rejected the public host name.
+- HTTP mode now shuts down gracefully on `SIGTERM` (`docker stop`, systemd), not only on `SIGINT`.
+
 ## [0.5.1] — 2026-07-07
 
 Quality release: no runtime behavior change. Everything in this release hardens the
