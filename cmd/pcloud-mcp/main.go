@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -183,10 +184,26 @@ func serveHTTP(ctx context.Context, addr string, client *pcloud.Client, logger *
 	if token == "" {
 		return fmt.Errorf("HTTP mode requires PCLOUD_MCP_TOKEN (a long random secret clients send as a bearer token)")
 	}
+	// `docker stop` and systemd send SIGTERM, not SIGINT; treat it as a request
+	// for the same graceful shutdown so in-flight calls get their grace period.
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
+
 	srv := newMCPServer(client, mcpserver.ModeRemote, logger)
-	handler := mcp.NewStreamableHTTPHandler(
+	return httpserver.Serve(ctx, addr, token, newHTTPHandler(srv), logger)
+}
+
+// newHTTPHandler wraps srv in the streamable HTTP transport. It must only be
+// served behind httpserver's bearer auth.
+//
+// The SDK's localhost protection answers 403 to any request that arrives on a
+// loopback address with a non-localhost Host header. That is exactly what a TLS
+// reverse proxy on the same machine sends (the documented deployment), so it is
+// turned off here. The attack it guards against, DNS rebinding from a browser
+// page, is already closed: such a page cannot supply the bearer token.
+func newHTTPHandler(srv *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
-		nil,
+		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true},
 	)
-	return httpserver.Serve(ctx, addr, token, handler, logger)
 }

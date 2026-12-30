@@ -79,6 +79,10 @@ stdio does not. Controls:
   mapping loopback-only yourself.
 - **Reduced tool set.** Local-filesystem tools (`download_*`, `upload_file`) are
   hidden in HTTP mode so a remote request cannot read or write the server's disk.
+- **Host header.** The MCP SDK's localhost-only `Host` check is off, because a
+  TLS proxy on the same machine legitimately forwards the public host name over
+  loopback. DNS rebinding, which that check targets, is closed by the bearer
+  token: a web page cannot supply it.
 - **`ReadHeaderTimeout`** is set, closing the Slowloris hold-open vector.
 
 Known limitations: the bearer token is a single shared secret (rotate by changing
