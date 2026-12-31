@@ -104,7 +104,7 @@ func (s *Server) RegisterMode(m *mcp.Server, mode Mode) {
 
 		mcp.AddTool(m, &mcp.Tool{
 			Name:        "pcloud_upload_file",
-			Description: "Upload a local file into a pCloud folder. Use folder_id 0 for the account root. By default the local file name is kept; set name to store under a different name.",
+			Description: "Upload a local file into a pCloud folder. Use folder_id 0 for the account root. By default the local file name is kept; set name to store under a different name. If the name is already taken, pCloud keeps the existing file and stores this one as \"name (2).ext\"; check the returned name.",
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
 		}, s.UploadFile)
 	}
@@ -141,13 +141,13 @@ func (s *Server) RegisterMode(m *mcp.Server, mode Mode) {
 
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "pcloud_copy_file",
-		Description: "Copy a pCloud file into another folder (to_folder_id 0 = root), optionally under new_name. The original is left in place; returns the new file.",
+		Description: "Copy a pCloud file into another folder (to_folder_id 0 = root), optionally under new_name. The original is left in place; returns the new file. Fails if a file with that name already exists there — nothing is overwritten.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
 	}, s.CopyFile)
 
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "pcloud_copy_folder",
-		Description: "Copy a pCloud folder and all its contents into another folder (to_folder_id 0 = root), optionally under new_name. The original is left in place; returns the new folder.",
+		Description: "Copy a pCloud folder and all its contents into another folder (to_folder_id 0 = root), optionally under new_name. The original is left in place; returns the new folder. Fails if same-named files already exist there — nothing is overwritten.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
 	}, s.CopyFolder)
 
@@ -171,7 +171,7 @@ func (s *Server) RegisterMode(m *mcp.Server, mode Mode) {
 
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "pcloud_save_text",
-		Description: "Save text content directly into a new pCloud file (e.g. a note, summary, or generated document) without needing a local file. Provide folder_id (0 = root), a file name, and the text content.",
+		Description: "Save text content directly into a new pCloud file (e.g. a note, summary, or generated document) without needing a local file. Provide folder_id (0 = root), a file name, and the text content. If the name is already taken, pCloud keeps the existing file and stores this one as \"name (2).ext\"; check the returned name.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
 	}, s.SaveText)
 

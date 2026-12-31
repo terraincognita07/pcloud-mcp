@@ -34,12 +34,12 @@ vet: ## Run go vet
 
 .PHONY: lint
 lint: ## Run golangci-lint (includes staticcheck)
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2 run $(PKG)
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run $(PKG)
 
 .PHONY: sec
 sec: ## Run govulncheck + gosec
-	go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 $(PKG)
-	go run github.com/securego/gosec/v2/cmd/gosec@v2.26.1 -exclude-generated $(PKG)
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 $(PKG)
+	go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -exclude-generated $(PKG)
 
 .PHONY: check
 check: vet lint test ## Vet, lint, and test — the pre-commit gate

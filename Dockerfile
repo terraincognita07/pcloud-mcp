@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # --- build stage ---
-# Floating 1.26 tag: always present; if its Go is older than go.mod's toolchain
-# pin (1.26.4) the build fetches the pinned release, so stdlib fixes are assured.
-FROM golang:1.26 AS build
+# Floating 1.27 tag: always present. The official image sets GOTOOLCHAIN=local,
+# which ignores go.mod's toolchain pin; "auto" restores it, so an image older
+# than the pin fetches the pinned release and stdlib fixes are assured.
+FROM golang:1.27 AS build
+ENV GOTOOLCHAIN=auto
 WORKDIR /src
 
 # Cache modules first.

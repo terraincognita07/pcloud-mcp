@@ -334,6 +334,9 @@ func (c *Client) UploadFile(ctx context.Context, folderID int64, filename string
 		"access_token": c.token,
 		"folderid":     strconv.FormatInt(folderID, 10),
 		"nopartial":    "1", // never persist a truncated upload
+		// On a name conflict store "name (2).ext"; without this pCloud replaces
+		// the existing file. The returned metadata carries the final name.
+		"renameifexists": "1",
 	} {
 		if err := mw.WriteField(k, v); err != nil {
 			return nil, fmt.Errorf("pcloud uploadfile: write field %s: %w", k, err)
@@ -450,11 +453,13 @@ func (c *Client) RenameFolder(ctx context.Context, folderID int64, toFolderID *i
 }
 
 // CopyFile copies fileID into toFolderID (optionally under newName) and returns
-// the new file's metadata. The original is left in place.
+// the new file's metadata. The original is left in place. pCloud overwrites a
+// same-named target by default; noover makes it fail with result 2004 instead.
 func (c *Client) CopyFile(ctx context.Context, fileID, toFolderID int64, newName string) (*Metadata, error) {
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	params.Set("tofolderid", strconv.FormatInt(toFolderID, 10))
+	params.Set("noover", "1")
 	if newName != "" {
 		params.Set("toname", newName)
 	}
@@ -470,10 +475,12 @@ func (c *Client) CopyFile(ctx context.Context, fileID, toFolderID int64, newName
 
 // CopyFolder copies folderID and its contents into toFolderID (optionally under
 // newName) and returns the new folder's metadata. The original is left in place.
+// As in CopyFile, noover turns a name conflict into an error, not an overwrite.
 func (c *Client) CopyFolder(ctx context.Context, folderID, toFolderID int64, newName string) (*Metadata, error) {
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(folderID, 10))
 	params.Set("tofolderid", strconv.FormatInt(toFolderID, 10))
+	params.Set("noover", "1")
 	if newName != "" {
 		params.Set("toname", newName)
 	}
