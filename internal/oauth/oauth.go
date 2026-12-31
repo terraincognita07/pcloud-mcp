@@ -42,6 +42,10 @@ const (
 	DefaultTimeout = 5 * time.Minute
 
 	authorizeEndpoint = "https://my.pcloud.com/oauth2/authorize"
+
+	// shutdownGrace bounds how long Run waits, once it has its result, for the
+	// callback response to reach the browser.
+	shutdownGrace = 2 * time.Second
 )
 
 // Config holds the inputs to the OAuth flow.
@@ -120,7 +124,7 @@ func Run(ctx context.Context, cfg Config) (*config.Credentials, error) {
 	// loopback listener.
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }() // Serve always returns a non-nil error on close
-	defer srv.Close()
+	defer shutdown(srv)
 
 	fmt.Fprintln(os.Stderr, "Open this URL in your browser to authorize pCloud access:")
 	fmt.Fprintln(os.Stderr, "  "+authURL)
@@ -145,6 +149,19 @@ func Run(ctx context.Context, cfg Config) (*config.Credentials, error) {
 			Region:      res.locationID,
 			UID:         tok.UID,
 		}, nil
+	}
+}
+
+// shutdown stops the callback server without cutting off the page being sent.
+// The handler hands its result to Run before its response is flushed, so a bare
+// Close could reset the connection and show the user a browser error instead of
+// the outcome. Close remains the fallback for connections that outlive the grace
+// period (e.g. an idle one the browser opened speculatively).
+func shutdown(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
 	}
 }
 

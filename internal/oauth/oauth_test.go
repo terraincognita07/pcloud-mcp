@@ -318,6 +318,50 @@ func TestRun_SuccessPath(t *testing.T) {
 	}
 }
 
+// TestRun_DeniedReachesBrowser covers the user declining access. Run returns as
+// soon as it has the error, with no token exchange in between, so this is where
+// closing the server too eagerly would cut off the browser's response.
+func TestRun_DeniedReachesBrowser(t *testing.T) {
+	port := freeLoopbackPort(t)
+
+	authURLCh := make(chan string, 1)
+	old := openBrowser
+	openBrowser = func(u string) error {
+		authURLCh <- u
+		return nil
+	}
+	t.Cleanup(func() { openBrowser = old })
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(context.Background(), Config{
+			ClientID: "id", ClientSecret: "secret", Port: port, Timeout: 10 * time.Second,
+		})
+		done <- err
+	}()
+
+	u, err := url.Parse(<-authURLCh)
+	if err != nil {
+		t.Fatalf("parse auth URL: %v", err)
+	}
+	q := u.Query()
+	resp, getErr := http.Get(q.Get("redirect_uri") + "?" + url.Values{
+		"state": {q.Get("state")}, "error": {"access_denied"},
+	}.Encode())
+	runErr := <-done // before any Fatal, so cleanup never races with Run
+
+	if getErr != nil {
+		t.Fatalf("callback response was cut off: %v", getErr)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("callback status = %d; want 400", resp.StatusCode)
+	}
+	if runErr == nil || !strings.Contains(runErr.Error(), "access_denied") {
+		t.Errorf("Run error = %v; want access_denied", runErr)
+	}
+}
+
 // TestRun_Timeout proves the timeout branch returns errTimedOut when no
 // callback ever arrives.
 func TestRun_Timeout(t *testing.T) {

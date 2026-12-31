@@ -24,6 +24,8 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 - HTTP mode answered `403 invalid Host header` behind a TLS reverse proxy on the same machine when
   the binary ran outside Docker: the SDK's localhost protection rejected the public host name.
+- `pcloud-mcp auth` could close its callback server before the browser received the page, showing a
+  connection error instead of the outcome. It now waits for the response to be delivered.
 - HTTP mode now shuts down gracefully on `SIGTERM` (`docker stop`, systemd), not only on `SIGINT`.
 
 ## [0.5.1] — 2026-07-07
