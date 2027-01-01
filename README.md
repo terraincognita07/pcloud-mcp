@@ -89,6 +89,9 @@ you chose. The full hardening table — each control and the class of attack it 
 go install github.com/terraincognita07/pcloud-mcp/cmd/pcloud-mcp@latest
 ```
 
+`go install` builds with your local Go and ignores this project's pinned toolchain, so keep Go up to
+date to get the standard library's security fixes.
+
 Or build from source:
 
 ```sh
