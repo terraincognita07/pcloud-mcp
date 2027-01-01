@@ -201,6 +201,81 @@ func TestIntegration_CallListFolder(t *testing.T) {
 	}
 }
 
+// TestIntegration_InlineContentNotShadowed guards what the model actually sees.
+// Claude shows structuredContent instead of content when a result has both, so
+// a tool that returns a file or image inline must not add a metadata-only
+// structured result: that made every read come back as just a size and a type.
+// The link fallback has no content of its own and stays structured.
+func TestIntegration_InlineContentNotShadowed(t *testing.T) {
+	const jpeg = "\xff\xd8\xff\xe0imagebytes"
+	cs := connect(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/getfilelink":
+			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl/`+r.PostForm.Get("fileid")+`"}`)
+		case "/getthumblink":
+			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl/2"}`)
+		case "/dl/1":
+			io.WriteString(w, "plain text body")
+		case "/dl/2":
+			io.WriteString(w, jpeg)
+		case "/dl/3":
+			io.WriteString(w, "\x00\x01\x02binary")
+		default:
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+	})
+	call := func(name string, id int) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: name, Arguments: map[string]any{"file_id": id},
+		})
+		if err != nil {
+			t.Fatalf("%s(%d): %v", name, id, err)
+		}
+		if res.IsError || len(res.Content) != 1 {
+			t.Fatalf("%s(%d): isError=%v content=%v", name, id, res.IsError, res.Content)
+		}
+		return res
+	}
+
+	text := call("pcloud_read_file", 1)
+	if c, ok := text.Content[0].(*mcp.TextContent); !ok || c.Text != "plain text body" {
+		t.Errorf("text read: content = %+v", text.Content[0])
+	}
+	image := call("pcloud_read_file", 2)
+	thumb := call("pcloud_get_thumbnail", 2)
+	for name, res := range map[string]*mcp.CallToolResult{"image read": image, "thumbnail": thumb} {
+		if c, ok := res.Content[0].(*mcp.ImageContent); !ok || string(c.Data) != jpeg {
+			t.Errorf("%s: content = %+v", name, res.Content[0])
+		}
+	}
+	for name, res := range map[string]*mcp.CallToolResult{"text read": text, "image read": image, "thumbnail": thumb} {
+		if res.StructuredContent != nil {
+			t.Errorf("%s: structuredContent %v would hide the content", name, res.StructuredContent)
+		}
+	}
+
+	link := call("pcloud_read_file", 3)
+	if s, ok := link.StructuredContent.(map[string]any); !ok || s["link"] != "https://cdn/dl/3" {
+		t.Errorf("binary read: structuredContent = %v; want a link", link.StructuredContent)
+	}
+
+	// Without an output schema the structured result is legitimately optional.
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range tools.Tools {
+		switch tool.Name {
+		case "pcloud_read_file", "pcloud_get_thumbnail":
+			if tool.OutputSchema != nil {
+				t.Errorf("%s declares an output schema, which requires structuredContent", tool.Name)
+			}
+		}
+	}
+}
+
 // TestIntegration_ToolErrorSurfaces confirms a handler error is delivered as a
 // tool-level error result (IsError) rather than killing the session, so the LLM
 // can see and react to it.

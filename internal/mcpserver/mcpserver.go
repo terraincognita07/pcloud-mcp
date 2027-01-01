@@ -13,6 +13,8 @@
 package mcpserver
 
 import (
+	"context"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
@@ -63,13 +65,13 @@ func (s *Server) RegisterMode(m *mcp.Server, mode Mode) {
 		Name:        "pcloud_get_thumbnail",
 		Description: "Fetch a small JPEG thumbnail of a pCloud image or video by file_id and return it inline so the model can see it. size is WIDTHxHEIGHT (default 256x256, max 1024x1024). The fetched preview is capped at 8 MiB and, unlike pcloud_read_file, has no link fallback — an over-cap render returns an error (real thumbnails are far smaller). Use this to visually scan or identify photos cheaply without pulling full-resolution files; it also works for formats the model can't read directly (e.g. BMP), since pCloud renders the preview as JPEG.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(true)},
-	}, s.GetThumbnail)
+	}, contentOnly(s.GetThumbnail))
 
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "pcloud_read_file",
 		Description: "Read a pCloud file by file_id and return its content inline: text files (md/json/txt/code) as text, viewable images (JPEG/PNG/GIF/WebP) as an image the model can see. Files larger than max_bytes (default 5 MiB, max 10 MiB) or non-text/non-image binaries return a temporary download link instead of content, so a large file never overflows the context. Works in both stdio and HTTP modes.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(true)},
-	}, s.ReadFile)
+	}, contentOnly(s.ReadFile))
 
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "pcloud_account_info",
@@ -180,6 +182,27 @@ func (s *Server) RegisterMode(m *mcp.Server, mode Mode) {
 		Description: "Have pCloud fetch a remote URL directly into a folder (folder_id 0 = root). The bytes go from the source straight to pCloud, never through this server — so it works in HTTP mode too. Outward-facing (fetches an external URL into your account) — confirm intent. Returns the new file(s).",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
 	}, s.UploadFromURL)
+}
+
+// contentOnly adapts a handler whose payload is a content block (file text, an
+// image) so that the result carries no structuredContent beside it.
+//
+// Hosts may show the model structuredContent instead of content when both are
+// present; Claude does, so a metadata-only structured result hid the very file
+// the tool had fetched. Out becomes any because a tool that declares an output
+// schema must always return a structured result. A result without content blocks
+// (the link fallback) is still returned in structured form.
+func contentOnly[In, Out any](h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, any] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			return nil, nil, err
+		}
+		if res != nil && len(res.Content) > 0 {
+			return res, nil, nil
+		}
+		return res, out, nil
+	}
 }
 
 // --- shared result shapes ---

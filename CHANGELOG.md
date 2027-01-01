@@ -22,6 +22,9 @@ All notable changes to this project are documented here. Format loosely follows
   1.11.0 (1.1.4 panics on Go 1.27), `gosec` 2.31.0; CI actions `checkout` 7.0.1, `setup-go` 7.0.0, `codecov-action` 7.1.1.
 
 ### Fixed
+- `pcloud_read_file` and `pcloud_get_thumbnail` came back to Claude as metadata only (size and type,
+  no text or image). Hosts that prefer `structuredContent` ignored the content beside it; these two
+  tools no longer send it when they return a file or image inline.
 - HTTP mode answered `403 invalid Host header` behind a TLS reverse proxy on the same machine when
   the binary ran outside Docker: the SDK's localhost protection rejected the public host name.
 - `pcloud-mcp auth` could close its callback server before the browser received the page, showing a
