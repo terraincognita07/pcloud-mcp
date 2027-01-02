@@ -75,6 +75,7 @@ func TestProcess_ExitCodes(t *testing.T) {
 		{"version", []string{"version"}, nil, 0, version},
 		{"help", []string{"--help"}, nil, 0, "Usage:"},
 		{"unknown command", []string{"srve"}, nil, 2, "Usage:"},
+		{"no arguments mean serve", nil, noCreds, 1, "pcloud-mcp auth"},
 		{"no credentials", []string{"serve"}, noCreds, 1, "pcloud-mcp auth"},
 		{"auth without app id", []string{"auth"}, nil, 1, "PCLOUD_CLIENT_ID"},
 		{"http without token", []string{"serve", "--http", "127.0.0.1:0"}, nil, 1, "PCLOUD_MCP_TOKEN"},

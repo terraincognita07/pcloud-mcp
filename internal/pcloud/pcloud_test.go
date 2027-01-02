@@ -21,13 +21,13 @@ func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 }
 
 func TestRegionHost(t *testing.T) {
-	if got := RegionUS.apiHost(); got != "api.pcloud.com" {
+	if got := RegionUS.APIHost(); got != "api.pcloud.com" {
 		t.Errorf("US host = %q", got)
 	}
-	if got := RegionEU.apiHost(); got != "eapi.pcloud.com" {
+	if got := RegionEU.APIHost(); got != "eapi.pcloud.com" {
 		t.Errorf("EU host = %q", got)
 	}
-	if got := Region(99).apiHost(); got != "api.pcloud.com" {
+	if got := Region(99).APIHost(); got != "api.pcloud.com" {
 		t.Errorf("unknown region should default to US, got %q", got)
 	}
 }

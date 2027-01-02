@@ -139,14 +139,14 @@ func Run(ctx context.Context, cfg Config) (*config.Credentials, error) {
 		if res.err != nil {
 			return nil, res.err
 		}
-		host := apiHostForLocation(res.locationID, res.hostname)
-		tok, err := exchangeCode(ctx, nil, host, cfg.ClientID, cfg.ClientSecret, res.code)
+		region := regionFor(res.locationID, res.hostname)
+		tok, err := exchangeCode(ctx, nil, region.APIHost(), cfg.ClientID, cfg.ClientSecret, res.code)
 		if err != nil {
 			return nil, err
 		}
 		return &config.Credentials{
 			AccessToken: tok.AccessToken,
-			Region:      res.locationID,
+			Region:      int(region),
 			UID:         tok.UID,
 		}, nil
 	}
@@ -227,22 +227,25 @@ func callbackHandler(wantState string, ch chan<- callbackResult) http.HandlerFun
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, successHTML)
+		_, _ = io.WriteString(w, receivedHTML)
 		trySend(ch, callbackResult{code: code, locationID: locationID, hostname: q.Get("hostname")})
 	}
 }
 
-// apiHostForLocation chooses the API host, preferring an explicit, recognised
-// callback hostname and otherwise mapping from locationid (2 = EU, else US).
-func apiHostForLocation(locationID int, hostname string) string {
-	switch hostname {
-	case "api.pcloud.com", "eapi.pcloud.com":
-		return hostname
+// regionFor chooses the account's region, preferring an explicit, recognised
+// callback hostname and otherwise mapping from locationid (2 = EU, else US). The
+// token is exchanged with this region and the region is saved beside it, so the
+// server later talks to the host that issued the token.
+func regionFor(locationID int, hostname string) pcloud.Region {
+	for _, r := range []pcloud.Region{pcloud.RegionUS, pcloud.RegionEU} {
+		if hostname == r.APIHost() {
+			return r
+		}
 	}
-	if locationID == 2 {
-		return "eapi.pcloud.com"
+	if locationID == int(pcloud.RegionEU) {
+		return pcloud.RegionEU
 	}
-	return "api.pcloud.com"
+	return pcloud.RegionUS
 }
 
 // listenAddr is the loopback bind address. Factored out so a test can assert it
@@ -268,9 +271,11 @@ func randomState() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-const successHTML = `<!doctype html>
-<html><head><meta charset="utf-8"><title>pCloud authorized</title></head>
-<body style="font-family:sans-serif;max-width:32rem;margin:4rem auto;text-align:center">
-<h1>Authorization complete</h1>
-<p>You can close this window and return to the terminal.</p>
+// receivedHTML is shown before the code is exchanged and the credentials are
+// saved, so it must not claim success: only the terminal knows the outcome.
+const receivedHTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Return to the terminal</title></head>
+<body style="font-family:sans-serif;line-height:1.5;max-width:32rem;margin:4rem auto;padding:0 1rem;text-align:center">
+<h1>Return to the terminal</h1>
+<p>pCloud has answered. The terminal shows whether the setup succeeded. You can close this window.</p>
 </body></html>`
