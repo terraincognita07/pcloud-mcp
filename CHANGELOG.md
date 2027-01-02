@@ -42,6 +42,8 @@ All notable changes to this project are documented here. Format loosely follows
 - When a change was sent but no usable answer came back, the error says that it may still have happened.
 
 ### Changed
+- The tools that return temporary links now say that pCloud opens them only from the server's own IP
+  address. With a remote server, use a public share link to open a file on another device.
 - **Action needed for local use:** downloads and uploads now work only inside one folder, which you name
   with `--local-dir` or `PCLOUD_MCP_LOCAL_DIR`. Until then these three tools refuse and say how to turn
   them on. Remote (HTTP) mode is not affected.
