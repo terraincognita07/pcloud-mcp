@@ -434,3 +434,14 @@ func TestWithRealClient(t *testing.T) {
 		t.Errorf("deleted = %v; want only 2", deleted)
 	}
 }
+
+// TestLimitsAreSane: a verdict kept for long would outlive a folder being moved
+// out, and a low depth would lock the user out of their own subfolders.
+func TestLimitsAreSane(t *testing.T) {
+	if verdictTTL > time.Minute {
+		t.Errorf("a folder stays trusted for %v", verdictTTL)
+	}
+	if maxDepth < 64 {
+		t.Errorf("folders deeper than %d cannot be reached", maxDepth)
+	}
+}

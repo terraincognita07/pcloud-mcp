@@ -79,6 +79,10 @@ Version 0.6.0 was never published; its changes are part of this one.
 - HTTP mode now shuts down gracefully on `SIGTERM` (`docker stop`, systemd), not only on `SIGINT`.
 
 ### Security
+- Refused requests (HTTP 401) no longer keep their connection, and idle connections are closed after two
+  minutes. Without a token, unfinished requests could hold any number of connections open.
+- Requests to the pCloud API no longer follow redirects, which could have sent the token to another host.
+- The README example binds the server to `127.0.0.1` instead of every network of the machine.
 - Build toolchain `go1.26.4 → go1.27.5`. `govulncheck` reported 22 stdlib advisories reachable
   from this code on 1.26.4 (mostly `net/http` and `crypto/tls`, plus two `os.Root` containment
   escapes: GO-2026-4970 on Unix, GO-2026-6604 on Windows) and none on 1.27.5.

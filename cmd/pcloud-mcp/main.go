@@ -77,7 +77,8 @@ func usage() {
 Usage:
   pcloud-mcp auth                 One-time OAuth setup (needs PCLOUD_CLIENT_ID / PCLOUD_CLIENT_SECRET)
   pcloud-mcp serve                Run over stdio (local; for Claude Desktop on this machine)
-  pcloud-mcp serve --http :8080   Run over authenticated HTTP (remote; needs PCLOUD_MCP_TOKEN)
+  pcloud-mcp serve --http 127.0.0.1:8080
+                                  Run over authenticated HTTP (remote; needs PCLOUD_MCP_TOKEN)
       --read-only                 Expose only tools that change nothing (or PCLOUD_MCP_READ_ONLY=true)
       --local-dir DIR             The one local folder downloads and uploads may use (or PCLOUD_MCP_LOCAL_DIR=DIR)
       --folder-id ID              Limit the server to one pCloud folder (or PCLOUD_MCP_FOLDER_ID=ID)

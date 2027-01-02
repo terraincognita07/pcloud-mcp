@@ -21,6 +21,7 @@ below is the point of the project, not an afterthought.
 | Path containment | Two independent layers: `internal/safepath` validates every remote name (no `..`, separators, NUL, reserved names) **after** decoding and fails closed, and all file I/O runs through an `os.Root` scoped to the destination so the **kernel** refuses any escape — including a symlink planted mid-download (TOCTOU). | Path traversal via a shared folder named `..` → arbitrary file overwrite (`~/.ssh/authorized_keys`, `~/.bashrc`). |
 | Local folder | The tools that use the local disk work only below the folder the user names in `--local-dir`, through an `os.Root`, for reading and writing. Without it they refuse. | An injected instruction uploading `~/.ssh` or writing into an autostart folder. |
 | Token in transit | Access token sent in the POST body, never the URL query. | Token leakage into server/proxy access logs and browser history. |
+| Redirects | Requests to the pCloud API, and the code exchange at sign-in, do not follow redirects. | A redirect answer sending the token or the app secret to another host. |
 | Token at rest | Credentials file is `0600`, written atomically (temp + rename). | Local disclosure / half-written file races. |
 | Token in output | Token never printed to stdout; redacted in `String()` methods. | Leakage via terminal scrollback, screenshots, shell history. |
 | Log | Failed calls are logged by tool and kind of failure, refused requests by count, at most once a minute. Error texts and the tokens sent are left out. | File names, links or a mistyped secret ending up in the log; filling the disk from outside. |
@@ -91,7 +92,9 @@ stdio does not. Controls:
   TLS proxy on the same machine legitimately forwards the public host name over
   loopback. DNS rebinding, which that check targets, is closed by the bearer
   token: a web page cannot supply it.
-- **`ReadHeaderTimeout`** is set, closing the Slowloris hold-open vector.
+- **Held connections.** Headers must arrive within 10 seconds, and a refused request loses its connection
+  at once, so nobody without the token can hold connections open with slow or unfinished requests. The
+  number of simultaneous connections is not limited; the reverse proxy is the place for that.
 
 Known limitations: the bearer token is a single shared secret (rotate by changing
 the env var and restarting; revoke pCloud access from your account's app

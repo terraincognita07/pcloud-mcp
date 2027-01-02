@@ -6,9 +6,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // apiMethods calls every client method that talks to the API once. changes tells
@@ -165,5 +167,63 @@ func TestDefiniteFailureIsNotUnknown(t *testing.T) {
 		if err := c.DeleteFile(context.Background(), 1); err == nil || errors.Is(err, ErrOutcomeUnknown) {
 			t.Errorf("%s: err = %v; want a plain failure", name, err)
 		}
+	}
+}
+
+// TestRedirectDoesNotCarryTheToken: a 307 asks the client to repeat the request,
+// body included, at another address.
+func TestRedirectDoesNotCarryTheToken(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request to another host: %s", r.URL)
+		io.WriteString(w, `{"result":0,"access_token":"x"}`)
+	}))
+	defer other.Close()
+	away := http.RedirectHandler(other.URL, http.StatusTemporaryRedirect)
+	for name, m := range apiMethods {
+		if err := m.call(context.Background(), newTestClient(t, away.ServeHTTP)); err == nil {
+			t.Errorf("%s: a redirect counts as success", name)
+		}
+	}
+	api := httptest.NewTLSServer(away)
+	defer api.Close()
+	if _, err := ExchangeOAuthCode(context.Background(), api.Client(), strings.TrimPrefix(api.URL, "https://"), "id", "secret", "code"); err == nil {
+		t.Error("ExchangeOAuthCode: a redirect counts as success")
+	}
+}
+
+// TestStallLimitsAreSane: see the constants for why changes get longer.
+func TestStallLimitsAreSane(t *testing.T) {
+	c := New("t", RegionUS)
+	if c.readStall < 20*time.Second || c.readStall > 5*time.Minute {
+		t.Errorf("reads give up after %v", c.readStall)
+	}
+	if c.changeStall < 5*time.Minute || c.changeStall > time.Hour {
+		t.Errorf("changes give up after %v", c.changeStall)
+	}
+}
+
+// TestHTTPErrorIsNotContent: an error page must not be saved as the file.
+func TestHTTPErrorIsNotContent(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusGone)
+		io.WriteString(w, "This link was generated for another IP address")
+	})
+	var got strings.Builder
+	if _, err := c.Download(context.Background(), c.scheme+"://"+c.host+"/f", &got); err == nil || got.Len() != 0 {
+		t.Errorf("err = %v, content = %q; want an error and nothing written", err, got.String())
+	}
+}
+
+// TestUploadAnnouncesItsSize: without a length pCloud could not tell a complete
+// upload from one that was cut off.
+func TestUploadAnnouncesItsSize(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if n, _ := io.Copy(io.Discard, r.Body); r.ContentLength != n {
+			t.Errorf("Content-Length = %d for %d bytes", r.ContentLength, n)
+		}
+		io.WriteString(w, `{"result":0,"metadata":[{"name":"n","fileid":1,"size":5}]}`)
+	})
+	if _, err := c.UploadFile(context.Background(), 1, "n", strings.NewReader("hello"), 5); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -156,6 +156,12 @@ func TestProcess_HTTP(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Error("still running long after SIGTERM")
 	}
+	// Log lines are for reading and sharing; neither secret may be in them.
+	for _, secret := range []string{processToken, "made-up"} {
+		if strings.Contains(stderr.String(), secret) {
+			t.Errorf("the log contains a token:\n%s", stderr)
+		}
+	}
 }
 
 func toolNames(t *testing.T, tr mcp.Transport) []string {
