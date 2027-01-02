@@ -63,22 +63,23 @@ func TestRandomStateUniqueAndLong(t *testing.T) {
 	}
 }
 
-func TestApiHostForLocation(t *testing.T) {
+func TestRegionFor(t *testing.T) {
 	cases := []struct {
 		loc      int
 		hostname string
-		want     string
+		want     pcloud.Region
 	}{
-		{1, "", "api.pcloud.com"},
-		{2, "", "eapi.pcloud.com"},
-		{0, "", "api.pcloud.com"},                  // unknown → US
-		{99, "", "api.pcloud.com"},                 // garbage → US
-		{1, "eapi.pcloud.com", "eapi.pcloud.com"},  // explicit hostname wins
-		{2, "evil.example.com", "eapi.pcloud.com"}, // unrecognised hostname ignored
+		{1, "", pcloud.RegionUS},
+		{2, "", pcloud.RegionEU},
+		{0, "", pcloud.RegionUS},                 // unknown → US
+		{99, "", pcloud.RegionUS},                // garbage → US
+		{1, "eapi.pcloud.com", pcloud.RegionEU},  // explicit hostname wins
+		{2, "api.pcloud.com", pcloud.RegionUS},   // in both directions
+		{2, "evil.example.com", pcloud.RegionEU}, // unrecognised hostname ignored
 	}
 	for _, c := range cases {
-		if got := apiHostForLocation(c.loc, c.hostname); got != c.want {
-			t.Errorf("apiHostForLocation(%d,%q) = %q; want %q", c.loc, c.hostname, got, c.want)
+		if got := regionFor(c.loc, c.hostname); got != c.want {
+			t.Errorf("regionFor(%d,%q) = %d; want %d", c.loc, c.hostname, got, c.want)
 		}
 	}
 }
@@ -102,6 +103,12 @@ func TestCallbackHandler_Success(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "abc123") {
 		t.Error("callback page must not echo the code/token")
+	}
+	// The exchange is still ahead and may fail.
+	for _, claim := range []string{"complete", "authorized", "Authorized"} {
+		if strings.Contains(rec.Body.String(), claim) {
+			t.Errorf("callback page claims %q before the outcome is known", claim)
+		}
 	}
 }
 
@@ -290,9 +297,10 @@ func TestRun_SuccessPath(t *testing.T) {
 	state := u.Query().Get("state")
 	redirect := u.Query().Get("redirect_uri")
 
-	// Play the provider: deliver the real callback.
+	// Play the provider: deliver the real callback. It names the EU only through
+	// the hostname; the saved region must still match the host used above.
 	cb := redirect + "?" + url.Values{
-		"state": {state}, "code": {"c0de"}, "locationid": {"2"}, "hostname": {"eapi.pcloud.com"},
+		"state": {state}, "code": {"c0de"}, "hostname": {"eapi.pcloud.com"},
 	}.Encode()
 	resp, err := http.Get(cb)
 	if err != nil {

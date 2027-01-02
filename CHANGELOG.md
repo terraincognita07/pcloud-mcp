@@ -11,6 +11,10 @@ All notable changes to this project are documented here. Format loosely follows
 - Every tool now has a human-readable title.
 
 ### Fixed
+- `pcloud-mcp` without arguments starts the server, as documented, instead of crashing.
+- `auth` saves the region that it got the token from. If pCloud named the EU only by host name, the US was
+  saved and the server could not use the token after that.
+- The browser page after sign-in no longer says that the setup is complete before it is.
 - `pcloud_read_file` reads UTF-16 text, which Windows programs often write. When it returns a link instead
   of content, it now says why.
 - Self-hosting guide: how to let the container read `credentials.json` without opening it to everyone, and

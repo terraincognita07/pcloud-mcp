@@ -43,9 +43,9 @@ import (
 const version = "0.6.0"
 
 func main() {
-	cmd := "serve"
+	cmd, args := "serve", []string(nil)
 	if len(os.Args) > 1 {
-		cmd = os.Args[1]
+		cmd, args = os.Args[1], os.Args[2:]
 	}
 
 	var err error
@@ -53,7 +53,7 @@ func main() {
 	case "auth":
 		err = runAuth()
 	case "serve":
-		err = runServe(os.Args[2:])
+		err = runServe(args)
 	case "-h", "--help", "help":
 		usage()
 		return

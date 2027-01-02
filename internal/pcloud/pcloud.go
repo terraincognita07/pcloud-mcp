@@ -48,10 +48,10 @@ const (
 	RegionEU Region = 2 // eapi.pcloud.com
 )
 
-// apiHost returns the API host for the region, defaulting to US for any
+// APIHost returns the API host for the region, defaulting to US for any
 // unrecognised value so a malformed locationid fails loudly on a real request
 // rather than silently producing an empty host.
-func (r Region) apiHost() string {
+func (r Region) APIHost() string {
 	if r == RegionEU {
 		return "eapi.pcloud.com"
 	}
@@ -91,7 +91,7 @@ func withBaseURL(raw string) Option {
 func New(token string, region Region, opts ...Option) *Client {
 	c := &Client{
 		http:   &http.Client{}, // no overall timeout: see stallGuard
-		host:   region.apiHost(),
+		host:   region.APIHost(),
 		token:  token,
 		scheme: "https",
 
