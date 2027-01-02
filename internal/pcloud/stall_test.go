@@ -29,14 +29,14 @@ func TestSilentServerIsGivenUp(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if _, err := c.GetUserInfo(ctx); !errors.Is(err, errStalled) || errors.Is(err, ErrOutcomeUnknown) {
-			t.Errorf("read, sent %q: %v; want errStalled only", prefix, err)
+		if _, err := c.GetUserInfo(ctx); !errors.Is(err, ErrStalled) || errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("read, sent %q: %v; want ErrStalled only", prefix, err)
 		}
-		if err := c.DeleteFile(ctx, 1); !errors.Is(err, errStalled) || !errors.Is(err, ErrOutcomeUnknown) {
-			t.Errorf("change, sent %q: %v; want errStalled with an unknown outcome", prefix, err)
+		if err := c.DeleteFile(ctx, 1); !errors.Is(err, ErrStalled) || !errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("change, sent %q: %v; want ErrStalled with an unknown outcome", prefix, err)
 		}
-		if _, err := c.Download(ctx, c.scheme+"://"+c.host+"/x", io.Discard); !errors.Is(err, errStalled) {
-			t.Errorf("download, sent %q: %v; want errStalled", prefix, err)
+		if _, err := c.Download(ctx, c.scheme+"://"+c.host+"/x", io.Discard); !errors.Is(err, ErrStalled) {
+			t.Errorf("download, sent %q: %v; want ErrStalled", prefix, err)
 		}
 	}
 }
@@ -51,8 +51,8 @@ func TestChangesGetTheLongerLimit(t *testing.T) {
 	if _, err := c.CopyFile(context.Background(), 1, 2, ""); err != nil {
 		t.Errorf("slow change was cut off: %v", err)
 	}
-	if _, err := c.GetUserInfo(context.Background()); !errors.Is(err, errStalled) {
-		t.Errorf("slow read: %v; want errStalled", err)
+	if _, err := c.GetUserInfo(context.Background()); !errors.Is(err, ErrStalled) {
+		t.Errorf("slow read: %v; want ErrStalled", err)
 	}
 }
 
@@ -106,7 +106,7 @@ func TestCallerCancelIsNotAStall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := c.GetUserInfo(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), errStalled.Error()) {
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), ErrStalled.Error()) {
 		t.Errorf("err = %v; want the caller's deadline", err)
 	}
 }

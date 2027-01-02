@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -11,6 +12,8 @@ type Options struct {
 	// Remote hides the tools that use the local disk. Over HTTP the server runs
 	// on a host, so they would read and write that host's disk, not the user's.
 	Remote bool
+	// Logger receives failed tool calls; nil = no logging.
+	Logger *slog.Logger
 	// ReadOnly exposes only the tools that change nothing, neither in the
 	// account nor on the local disk.
 	ReadOnly bool
@@ -81,7 +84,7 @@ func add[In, Out any](r registry, s spec, h mcp.ToolHandlerFor[In, Out]) {
 		Title:       s.title,
 		Description: s.description,
 		Annotations: s.annotations(),
-	}, h)
+	}, logged(r.opts.Logger, s.name, h))
 }
 
 // contentOnly adapts a handler whose payload is a content block (file text, an

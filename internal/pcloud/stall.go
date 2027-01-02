@@ -19,8 +19,8 @@ const (
 	oauthTimeout = time.Minute
 )
 
-// errStalled replaces the bare "context canceled" of a request given up on.
-var errStalled = errors.New("no data from pCloud for too long, gave up")
+// ErrStalled replaces the bare "context canceled" of a request given up on.
+var ErrStalled = errors.New("no data from pCloud for too long, gave up")
 
 // stallGuard cancels a request once it has been silent for limit.
 type stallGuard struct {
@@ -33,7 +33,7 @@ type stallGuard struct {
 func newStallGuard(ctx context.Context, limit time.Duration) *stallGuard {
 	ctx, cancel := context.WithCancelCause(ctx)
 	g := &stallGuard{ctx: ctx, cancel: cancel, limit: limit}
-	g.timer = time.AfterFunc(limit, func() { cancel(errStalled) })
+	g.timer = time.AfterFunc(limit, func() { cancel(ErrStalled) })
 	return g
 }
 
@@ -43,10 +43,10 @@ func (g *stallGuard) stop() {
 	g.cancel(nil)
 }
 
-// explain returns errStalled if the guard is what ended the request, else err.
+// explain returns ErrStalled if the guard is what ended the request, else err.
 func (g *stallGuard) explain(err error) error {
-	if err != nil && errors.Is(context.Cause(g.ctx), errStalled) {
-		return errStalled
+	if err != nil && errors.Is(context.Cause(g.ctx), ErrStalled) {
+		return ErrStalled
 	}
 	return err
 }

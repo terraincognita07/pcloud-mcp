@@ -10,7 +10,11 @@ All notable changes to this project are documented here. Format loosely follows
 - `--folder-id` (`PCLOUD_MCP_FOLDER_ID`) limits the server to one pCloud folder and everything below it.
 - Every tool now has a human-readable title.
 
+- Failed tool calls and refused requests (HTTP 401) appear in the log, without file names, paths or tokens.
+
 ### Fixed
+- Stopping the remote server while a client is connected ends with exit code 0 instead of an error.
+- Sessions that a client has abandoned are dropped after 24 hours instead of staying in memory.
 - `pcloud-mcp` without arguments starts the server, as documented, instead of crashing.
 - `auth` saves the region that it got the token from. If pCloud named the EU only by host name, the US was
   saved and the server could not use the token after that.
