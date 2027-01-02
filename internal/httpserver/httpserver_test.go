@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,7 +30,7 @@ func do(t *testing.T, h http.Handler, authHeader string) *httptest.ResponseRecor
 }
 
 func TestBearerAuth_AcceptsCorrectToken(t *testing.T) {
-	h := BearerAuth("s3cret", okHandler)
+	h := BearerAuth("s3cret", okHandler, slog.New(slog.DiscardHandler))
 	rec := do(t, h, "Bearer s3cret")
 	if rec.Code != http.StatusOK || rec.Body.String() != "reached" {
 		t.Errorf("correct token: code=%d body=%q", rec.Code, rec.Body.String())
@@ -37,7 +38,7 @@ func TestBearerAuth_AcceptsCorrectToken(t *testing.T) {
 }
 
 func TestBearerAuth_AcceptsCaseInsensitiveScheme(t *testing.T) {
-	h := BearerAuth("s3cret", okHandler)
+	h := BearerAuth("s3cret", okHandler, slog.New(slog.DiscardHandler))
 	if rec := do(t, h, "bearer s3cret"); rec.Code != http.StatusOK {
 		t.Errorf("lowercase scheme rejected: %d", rec.Code)
 	}
@@ -48,7 +49,7 @@ func TestBearerAuth_AcceptsCaseInsensitiveScheme(t *testing.T) {
 // inherently flaky and non-portable; we pin the behavioral contract (reject
 // wrong/prefix/missing, accept correct) instead.
 func TestBearerAuth_RejectsWrongMissingMalformed(t *testing.T) {
-	h := BearerAuth("s3cret", okHandler)
+	h := BearerAuth("s3cret", okHandler, slog.New(slog.DiscardHandler))
 	cases := map[string]string{
 		"wrong token":   "Bearer nope",
 		"no header":     "",
@@ -69,7 +70,7 @@ func TestBearerAuth_RejectsWrongMissingMalformed(t *testing.T) {
 }
 
 func TestBearerAuth_Sets401Challenge(t *testing.T) {
-	h := BearerAuth("s3cret", okHandler)
+	h := BearerAuth("s3cret", okHandler, slog.New(slog.DiscardHandler))
 	rec := do(t, h, "")
 	if got := rec.Header().Get("WWW-Authenticate"); got == "" {
 		t.Error("401 should carry a WWW-Authenticate challenge header")
@@ -208,5 +209,85 @@ func TestNewServer_WiresReadHeaderTimeout(t *testing.T) {
 	}
 	if srv.ReadHeaderTimeout == 0 {
 		t.Error("ReadHeaderTimeout is zero — the Slowloris hold-open vector is open")
+	}
+}
+
+// TestRefusalsAreLogged: the owner can see that somebody is refused and why, in
+// few lines, and no line contains the token that was sent.
+func TestRefusalsAreLogged(t *testing.T) {
+	var out strings.Builder
+	l := &refusalLog{logger: slog.New(slog.NewTextHandler(&out, nil)), every: time.Hour}
+	l.add(true)
+	for range 500 {
+		l.add(false)
+	}
+	if got := strings.Count(out.String(), "\n"); got != 1 {
+		t.Errorf("%d lines for a burst; want 1", got)
+	}
+	l.every = 0
+	l.add(true)
+	if !strings.Contains(out.String(), "without_token=1 wrong_token=500") {
+		t.Errorf("the next line must account for the burst:\n%s", out.String())
+	}
+
+	out.Reset()
+	h := BearerAuth("s3cret", okHandler, slog.New(slog.NewTextHandler(&out, nil)))
+	do(t, h, "Bearer almost-the-secret")
+	if got := out.String(); !strings.Contains(got, "wrong_token=1") || strings.Contains(got, "almost") {
+		t.Errorf("log = %q; want the refusal without the token", got)
+	}
+	out.Reset()
+	do(t, h, "Bearer s3cret")
+	if out.String() != "" {
+		t.Errorf("an accepted request was logged as refused: %q", out.String())
+	}
+}
+
+// TestServe_OpenStreamDoesNotFailShutdown: a connected client holds a stream
+// that never ends by itself.
+func TestServe_OpenStreamDoesNotFailShutdown(t *testing.T) {
+	old := shutdownGrace
+	shutdownGrace = 50 * time.Millisecond
+	t.Cleanup(func() { shutdownGrace = old })
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	open := make(chan struct{})
+	stream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush()
+		close(open)
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, addr, validToken, stream, nil) }()
+
+	var resp *http.Response
+	for range 200 {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr, nil)
+		req.Header.Set("Authorization", "Bearer "+validToken)
+		if resp, err = http.DefaultClient.Do(req); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	<-open
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Errorf("Serve: %v; want a clean end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve is still running")
 	}
 }

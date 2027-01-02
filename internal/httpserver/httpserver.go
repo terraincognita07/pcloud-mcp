@@ -27,14 +27,16 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
 // ReadHeaderTimeout bounds how long a client may take to send request headers.
 const ReadHeaderTimeout = 10 * time.Second
 
-// shutdownGrace bounds graceful shutdown after the context is cancelled.
-const shutdownGrace = 5 * time.Second
+// shutdownGrace bounds graceful shutdown after the context is cancelled. It is
+// below the 10 seconds Docker waits before it kills. A variable only for tests.
+var shutdownGrace = 5 * time.Second
 
 // MinTokenLength is the shortest bearer token Serve accepts. This is a guard
 // against a misconfigured, trivially brute-forceable secret (the docs tell
@@ -46,8 +48,12 @@ const MinTokenLength = 16
 // <token>" are passed through; everything else gets 401. The comparison is
 // constant time. token must be non-empty (callers should validate before use;
 // Serve does).
-func BearerAuth(token string, next http.Handler) http.Handler {
+//
+// Refusals are logged to logger, at most one line a minute: anyone on the
+// internet can cause them, and the log must not become a way to fill the disk.
+func BearerAuth(token string, next http.Handler, logger *slog.Logger) http.Handler {
 	want := sha256.Sum256([]byte(token))
+	refused := &refusalLog{logger: logger, every: time.Minute}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := bearerToken(r.Header.Get("Authorization"))
 		// Hash both sides to fixed-length digests before the constant-time
@@ -56,12 +62,39 @@ func BearerAuth(token string, next http.Handler) http.Handler {
 		// Comparing the SHA-256 digests leaks neither content nor length.
 		gotSum := sha256.Sum256([]byte(got))
 		if got == "" || subtle.ConstantTimeCompare(gotSum[:], want[:]) != 1 {
+			refused.add(got == "")
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pcloud-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// refusalLog counts refused requests and reports them at a limited rate. The
+// token sent is never logged: a wrong one is often a real secret, mistyped.
+type refusalLog struct {
+	logger *slog.Logger
+	every  time.Duration
+
+	mu             sync.Mutex
+	last           time.Time
+	missing, wrong int
+}
+
+func (l *refusalLog) add(missing bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if missing {
+		l.missing++
+	} else {
+		l.wrong++
+	}
+	if !l.last.IsZero() && time.Since(l.last) < l.every {
+		return
+	}
+	l.logger.Warn("refused requests (HTTP 401)", "without_token", l.missing, "wrong_token", l.wrong)
+	l.last, l.missing, l.wrong = time.Now(), 0, 0
 }
 
 // bearerToken extracts the token from an Authorization header value, accepting
@@ -80,7 +113,7 @@ func bearerToken(header string) string {
 func newServer(addr, token string, handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           BearerAuth(token, handler),
+		Handler:           BearerAuth(token, handler, logger),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
@@ -96,7 +129,7 @@ func Serve(ctx context.Context, addr, token string, handler http.Handler, logger
 		return fmt.Errorf("httpserver: bearer token too short (%d chars); use at least %d, e.g. `openssl rand -hex 32`", len(token), MinTokenLength)
 	}
 	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(noopWriter{}, nil))
+		logger = slog.New(slog.DiscardHandler)
 	}
 
 	srv := newServer(addr, token, handler, logger)
@@ -114,7 +147,14 @@ func Serve(ctx context.Context, addr, token string, handler http.Handler, logger
 	case <-ctx.Done():
 		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()
-		return srv.Shutdown(shutCtx)
+		err := srv.Shutdown(shutCtx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Clients keep an event stream open for as long as they are connected,
+			// so this is the normal end, not a failure worth a non-zero exit code.
+			logger.Info("closing connections that are still open")
+			err = srv.Close()
+		}
+		return err
 	case err := <-errc:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -122,8 +162,3 @@ func Serve(ctx context.Context, addr, token string, handler http.Handler, logger
 		return fmt.Errorf("httpserver: %w", err)
 	}
 }
-
-// noopWriter discards logs when no logger is supplied.
-type noopWriter struct{}
-
-func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }

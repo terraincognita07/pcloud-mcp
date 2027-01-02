@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/terraincognita07/pcloud-mcp/internal/httpserver"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
@@ -24,7 +25,7 @@ func TestHTTPHandler_ReverseProxyHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(httpserver.BearerAuth(token, newHTTPHandler(srv)))
+	ts := httptest.NewServer(httpserver.BearerAuth(token, newHTTPHandler(srv, sessionTimeout), logger))
 	defer ts.Close()
 
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
@@ -75,5 +76,53 @@ func TestServerInstructions_DeleteWordingIsAccurate(t *testing.T) {
 		if strings.Contains(got, banned) {
 			t.Errorf("server instructions overstate delete irreversibility (found %q); deletes are recoverable from Trash", banned)
 		}
+	}
+}
+
+// TestHTTPHandler_DropsIdleSessions: an abandoned session ends, a used one lives
+// on past the limit.
+func TestHTTPHandler_DropsIdleSessions(t *testing.T) {
+	const idle = 400 * time.Millisecond
+	srv, err := newMCPServer(pcloud.New("tok", pcloud.RegionUS), true, limits{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(newHTTPHandler(srv, idle))
+	defer ts.Close()
+
+	post := func(session, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp
+	}
+	session := post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`).Header.Get("Mcp-Session-Id")
+	if session == "" {
+		t.Fatal("no session id")
+	}
+	post(session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	for range 6 {
+		time.Sleep(idle / 4)
+		if got := post(session, list).StatusCode; got != http.StatusOK {
+			t.Fatalf("session in use: HTTP %d; want 200", got)
+		}
+	}
+	time.Sleep(3 * idle)
+	if got := post(session, list).StatusCode; got != http.StatusNotFound {
+		t.Errorf("abandoned session: HTTP %d; want 404", got)
 	}
 }

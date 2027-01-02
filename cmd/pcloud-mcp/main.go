@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -176,6 +177,7 @@ func newMCPServer(client pcloud.API, remote bool, lim limits, logger *slog.Logge
 			return nil, err
 		}
 	}
+	opts.Logger = logger
 	impl := &mcp.Implementation{Name: "pcloud", Title: "pCloud", Version: version}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{
 		Logger:       logger,
@@ -212,8 +214,11 @@ func serveHTTP(ctx context.Context, addr string, client pcloud.API, lim limits, 
 	if err != nil {
 		return err
 	}
-	return httpserver.Serve(ctx, addr, token, newHTTPHandler(srv), logger)
+	return httpserver.Serve(ctx, addr, token, newHTTPHandler(srv, sessionTimeout), logger)
 }
+
+// sessionTimeout is long enough that a conversation left open overnight survives.
+const sessionTimeout = 24 * time.Hour
 
 // newHTTPHandler wraps srv in the streamable HTTP transport. It must only be
 // served behind httpserver's bearer auth.
@@ -223,9 +228,13 @@ func serveHTTP(ctx context.Context, addr string, client pcloud.API, lim limits, 
 // reverse proxy on the same machine sends (the documented deployment), so it is
 // turned off here. The attack it guards against, DNS rebinding from a browser
 // page, is already closed: such a page cannot supply the bearer token.
-func newHTTPHandler(srv *mcp.Server) http.Handler {
+//
+// A session that sends nothing for idle is dropped: clients rarely say goodbye,
+// and each abandoned session keeps its memory. A client that returns later gets
+// 404 and, as the MCP specification requires, starts a new session.
+func newHTTPHandler(srv *mcp.Server, idle time.Duration) http.Handler {
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true},
+		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true, SessionTimeout: idle},
 	)
 }
