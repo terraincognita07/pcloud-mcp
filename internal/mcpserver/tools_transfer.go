@@ -55,23 +55,20 @@ func (s *Server) DownloadFolder(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if in.Destination == "" {
 		return nil, DownloadResult{}, fmt.Errorf("destination directory is required")
 	}
-	// Name is attacker-influenced (it comes from a pCloud listing), so it must
-	// pass safepath before being joined onto the trusted destination.
+	// Checked again by the downloader; here it saves listing the whole tree.
 	if _, err := safepath.SafeName(in.Name); err != nil {
 		return nil, DownloadResult{}, err
 	}
-	base := filepath.Join(in.Destination, in.Name)
-
 	tree, err := s.client.ListFolder(ctx, in.FolderID, true)
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}
-	d := download.New(s.client, base)
-	stats, err := d.Folder(ctx, tree)
+	d := download.New(s.client, in.Destination)
+	stats, err := d.Folder(ctx, in.Name, tree)
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}
-	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: base}, nil
+	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: filepath.Join(in.Destination, in.Name)}, nil
 }
 
 // --- upload_file ---

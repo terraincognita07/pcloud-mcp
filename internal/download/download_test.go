@@ -3,13 +3,16 @@ package download
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
@@ -110,62 +113,148 @@ func failingCDN(t *testing.T) *httptest.Server {
 	}))
 }
 
-// TestFile_FailedOverwriteKeepsExisting is the regression test for the atomic
-// overwrite guarantee: re-downloading over an existing local file must not
-// destroy it when the transfer fails mid-stream. (The old implementation opened
-// the target with O_TRUNC and removed it on failure — a network drop while
-// refreshing a file deleted the previous copy.)
-func TestFile_FailedOverwriteKeepsExisting(t *testing.T) {
-	srv := failingCDN(t)
-	defer srv.Close()
-
-	base := t.TempDir()
-	const original = "precious original content"
-	target := filepath.Join(base, "report.pdf")
-	if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	d := New(testClient(t, srv), base)
-	if _, err := d.File(context.Background(), &pcloud.Metadata{Name: "report.pdf", FileID: 1, Size: 100}); err == nil {
-		t.Fatal("expected an error from a truncated download")
-	}
-
-	if got := readFile(t, target); got != original {
-		t.Errorf("pre-existing file was destroyed by a failed download: %q", got)
-	}
-	if entries, _ := os.ReadDir(base); len(entries) != 1 {
-		t.Errorf("temp files left beside the original: %v", entries)
+// TestFile_NeverReplacesLocalFile covers both moments the name can be taken:
+// before the download starts, and while the bytes are on their way.
+func TestFile_NeverReplacesLocalFile(t *testing.T) {
+	const original = "the only copy"
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("appears during transfer=%v", during), func(t *testing.T) {
+			base := t.TempDir()
+			target := filepath.Join(base, "a.txt")
+			put := func() {
+				if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			if !during {
+				put()
+			}
+			d := New(stubSource{"10": func(w io.Writer) { put(); io.WriteString(w, "aaa") }}, base)
+			_, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3})
+			if !errors.Is(err, ErrExists) {
+				t.Errorf("err = %v; want ErrExists", err)
+			}
+			if got := readFile(t, target); got != original {
+				t.Errorf("local file replaced: %q", got)
+			}
+			if entries, _ := os.ReadDir(base); len(entries) != 1 {
+				t.Errorf("temp files left: %v", entries)
+			}
+		})
 	}
 }
 
-// TestFile_OverwriteReplacesAtomically covers the success half of the same
-// guarantee: a completed download replaces the old content via rename, leaving
-// no temp files behind.
-func TestFile_OverwriteReplacesAtomically(t *testing.T) {
-	srv := benignServer(t)
-	defer srv.Close()
-
+// TestFile_ConcurrentDownloadsOneWins: two downloads of one name must not end
+// with the later silently replacing the earlier.
+func TestFile_ConcurrentDownloadsOneWins(t *testing.T) {
 	base := t.TempDir()
-	target := filepath.Join(base, "a.txt")
-	if err := os.WriteFile(target, []byte("stale old version"), 0o600); err != nil {
-		t.Fatal(err)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	d := New(stubSource{"10": func(w io.Writer) {
+		ready.Done()
+		ready.Wait() // both are past the early check
+		io.WriteString(w, "aaa")
+	}}, base)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10})
+			errs <- err
+		}()
 	}
+	a, b := <-errs, <-errs
+	if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrExists) {
+		t.Errorf("errors = %v, %v; want one success and one ErrExists", a, b)
+	}
+	if got := readFile(t, filepath.Join(base, "a.txt")); got != "aaa" {
+		t.Errorf("content = %q", got)
+	}
+}
 
-	d := New(testClient(t, srv), base)
-	stats, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3})
-	if err != nil {
-		t.Fatalf("File: %v", err)
+// TestFolder_LocalObstacles: whatever already sits at a path the tree needs, it
+// keeps its content, and nothing is written through a symlink.
+func TestFolder_LocalObstacles(t *testing.T) {
+	tree := &pcloud.Metadata{IsFolder: true, Contents: []pcloud.Metadata{
+		{Name: "sub", IsFolder: true, Contents: []pcloud.Metadata{{Name: "a.txt", FileID: 10}}},
+	}}
+	write := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if stats.Bytes != 3 {
-		t.Errorf("stats = %+v; want 3 bytes", stats)
+	link := func(t *testing.T, to, at string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(at), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, at); err != nil {
+			t.Skip("symlinks unavailable: ", err)
+		}
 	}
-	if got := readFile(t, target); got != "aaa" {
-		t.Errorf("content = %q; want %q", got, "aaa")
+	tests := map[string]struct {
+		prepare func(t *testing.T, base, other string)
+		ok      bool
+	}{
+		"nothing there":        {func(*testing.T, string, string) {}, true},
+		"directories exist":    {func(t *testing.T, base, _ string) { write(t, filepath.Join(base, "D", "sub", "b.txt")) }, true},
+		"target file exists":   {func(t *testing.T, base, _ string) { write(t, filepath.Join(base, "D", "sub", "a.txt")) }, false},
+		"file in place of sub": {func(t *testing.T, base, _ string) { write(t, filepath.Join(base, "D", "sub")) }, false},
+		"file in place of D":   {func(t *testing.T, base, _ string) { write(t, filepath.Join(base, "D")) }, false},
+		"D links elsewhere":    {func(t *testing.T, base, other string) { link(t, other, filepath.Join(base, "D")) }, false},
+		"sub links elsewhere":  {func(t *testing.T, base, other string) { link(t, other, filepath.Join(base, "D", "sub")) }, false},
+		"target links elsewhere": {func(t *testing.T, base, other string) {
+			link(t, filepath.Join(other, "x"), filepath.Join(base, "D", "sub", "a.txt"))
+		}, false},
 	}
-	if entries, _ := os.ReadDir(base); len(entries) != 1 {
-		t.Errorf("temp files left after successful overwrite: %v", entries)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			base, other := t.TempDir(), t.TempDir()
+			tc.prepare(t, base, other)
+			_, err := New(stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).Folder(context.Background(), "D", tree)
+			if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, ErrExists)) {
+				t.Errorf("err = %v; want success = %v, else ErrExists", err, tc.ok)
+			}
+			if entries, _ := os.ReadDir(other); len(entries) != 0 {
+				t.Errorf("written outside the destination: %v", entries)
+			}
+			_ = filepath.WalkDir(base, func(path string, e os.DirEntry, _ error) error {
+				if e.Type().IsRegular() {
+					if got := readFile(t, path); got != "mine" && !tc.ok {
+						t.Errorf("%s = %q; want the original content only", path, got)
+					}
+				}
+				return nil
+			})
+		})
 	}
+}
+
+// stubSource serves file ids from memory.
+type stubSource map[string]func(io.Writer)
+
+func (s stubSource) GetFileLink(_ context.Context, fileID int64, _ bool) (string, error) {
+	return strconv.FormatInt(fileID, 10), nil
+}
+
+func (s stubSource) Download(_ context.Context, link string, w io.Writer) (int64, error) {
+	cw := &countingWriter{w: w}
+	s[link](cw)
+	return cw.n, nil
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func TestFolder_DownloadsTree(t *testing.T) {
@@ -183,17 +272,17 @@ func TestFolder_DownloadsTree(t *testing.T) {
 			}},
 		},
 	}
-	stats, err := d.Folder(context.Background(), root)
+	stats, err := d.Folder(context.Background(), "D", root)
 	if err != nil {
 		t.Fatalf("Folder: %v", err)
 	}
 	if stats.Files != 2 || stats.Bytes != 8 {
 		t.Errorf("stats = %+v; want 2 files / 8 bytes", stats)
 	}
-	if got := readFile(t, filepath.Join(base, "a.txt")); got != "aaa" {
+	if got := readFile(t, filepath.Join(base, "D", "a.txt")); got != "aaa" {
 		t.Errorf("a.txt = %q", got)
 	}
-	if got := readFile(t, filepath.Join(base, "sub", "b.txt")); got != "bbbbb" {
+	if got := readFile(t, filepath.Join(base, "D", "sub", "b.txt")); got != "bbbbb" {
 		t.Errorf("sub/b.txt = %q", got)
 	}
 }
@@ -226,7 +315,7 @@ func TestFolder_BlocksTraversalEndToEnd(t *testing.T) {
 			}},
 		},
 	}
-	_, err := d.Folder(context.Background(), root)
+	_, err := d.Folder(context.Background(), "D", root)
 	if err == nil {
 		t.Fatal("expected traversal to be refused, got nil error")
 	}
