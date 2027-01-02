@@ -234,6 +234,18 @@ func TestDownloadStreams(t *testing.T) {
 	}
 }
 
+// TestDownloadRejectsHTTPError: an error page must not be saved as the file.
+func TestDownloadRejectsHTTPError(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, "<html>gone</html>")
+	})
+	var got strings.Builder
+	if _, err := c.Download(context.Background(), c.scheme+"://"+c.host+"/x", &got); err == nil || got.Len() != 0 {
+		t.Errorf("err = %v, wrote %q; want an error and nothing written", err, got.String())
+	}
+}
+
 func TestUploadFileMultipart(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {

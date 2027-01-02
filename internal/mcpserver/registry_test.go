@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -82,6 +83,44 @@ func TestEveryToolHasTitleAndHints(t *testing.T) {
 		if a := tool.Annotations; a == nil || (!a.ReadOnlyHint && a.DestructiveHint == nil) {
 			t.Errorf("%s says neither that it is read-only nor whether it is destructive", name)
 		}
+	}
+}
+
+// TestHintsByTool pins what each tool tells the host about itself, so that a
+// host can never run a delete or a public share as a harmless read. The share and
+// fetch tools are the ones an injected instruction would use to get data out (see
+// SECURITY.md). A new tool has to be added here on purpose.
+func TestHintsByTool(t *testing.T) {
+	want := map[string]string{
+		"pcloud_account_info": "read", "pcloud_file_info": "read", "pcloud_get_media_link": "read",
+		"pcloud_get_thumbnail": "read", "pcloud_list_folder": "read", "pcloud_read_file": "read",
+
+		"pcloud_copy_file": "add", "pcloud_copy_folder": "add", "pcloud_create_folder": "add",
+		"pcloud_delete_link": "add", "pcloud_download_file": "add", "pcloud_download_folder": "add",
+		"pcloud_move_file": "add", "pcloud_move_folder": "add", "pcloud_save_text": "add",
+		"pcloud_share_file": "add", "pcloud_share_folder": "add", "pcloud_upload_file": "add",
+		"pcloud_upload_from_url": "add",
+
+		"pcloud_delete_file": "destroy", "pcloud_delete_folder": "destroy",
+	}
+	got := map[string]string{}
+	for name, tool := range listTools(t, Options{}) {
+		a := tool.Annotations
+		if a == nil || a.OpenWorldHint == nil || !*a.OpenWorldHint {
+			t.Errorf("%s must say that it reaches outside (OpenWorldHint)", name)
+			continue
+		}
+		switch {
+		case a.ReadOnlyHint:
+			got[name] = "read"
+		case a.DestructiveHint != nil && !*a.DestructiveHint:
+			got[name] = "add"
+		default:
+			got[name] = "destroy"
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("hints = %v\nwant %v", got, want)
 	}
 }
 

@@ -760,3 +760,42 @@ func TestShare_RefusesBadLimits(t *testing.T) {
 		})
 	}
 }
+
+// TestPaginate covers the values a model can get wrong: they must neither crash
+// the server nor let one page grow without bound.
+func TestPaginate(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		total, offset, limit int
+		start, end, next     int // next 0 = no more pages
+	}{
+		{"defaults", 500, 0, 0, 0, 200, 200},
+		{"negative limit", 500, 0, -5, 0, 200, 200},
+		{"limit above the cap", 5000, 0, 4000, 0, 1000, 1000},
+		{"negative offset", 10, -3, 4, 0, 4, 4},
+		{"last page", 10, 8, 4, 8, 10, 0},
+		{"offset past the end", 10, 99, 4, 10, 10, 0},
+		{"empty folder", 0, 0, 0, 0, 0, 0},
+	} {
+		start, end, more, next := paginate(tc.total, tc.offset, tc.limit)
+		if start != tc.start || end != tc.end || next != tc.next || more != (tc.next != 0) {
+			t.Errorf("%s: got [%d,%d) more=%v next=%d; want [%d,%d) next=%d", tc.name, start, end, more, next, tc.start, tc.end, tc.next)
+		}
+	}
+}
+
+// TestGetThumbnail_SizeCap: exactly 8 MiB passes, one byte more is an error.
+func TestGetThumbnail_SizeCap(t *testing.T) {
+	for extra, ok := range map[int]bool{0: true, 1: false} {
+		s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/getthumblink" {
+				io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl"}`)
+				return
+			}
+			_, _ = w.Write(make([]byte, maxThumbBytes+extra))
+		})
+		if _, _, err := s.GetThumbnail(context.Background(), nil, GetThumbnailInput{FileID: 1}); (err == nil) != ok {
+			t.Errorf("%d bytes over the cap: err = %v", extra, err)
+		}
+	}
+}
