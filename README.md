@@ -215,7 +215,9 @@ go test ./...        # all tests, incl. a real in-memory MCP integration test
 go vet ./...
 ```
 
-The code is layered one-directionally — `cmd → mcpserver → {download, pcloud, safepath}`, with
+The code is layered one-directionally — `cmd → mcpserver → {download, pcloud, safepath}`. The tools
+depend on the `pcloud.API` interface, and which of them exist, and with what hints, is decided in
+`internal/mcpserver/registry.go`, with
 `oauth`/`config` wired directly in `cmd` (not imported by `mcpserver`) and `cmd → httpserver`
 wrapping the MCP handler at the network boundary for HTTP mode —
 and the security boundary isolated in `internal/safepath`. `safepath` and `pcloud` know nothing about

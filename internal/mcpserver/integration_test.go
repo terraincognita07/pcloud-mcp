@@ -19,10 +19,10 @@ import (
 // session. This exercises the whole stack — schema generation, transport,
 // dispatch, typed argument unmarshaling — exactly as a host like Claude would.
 func connect(t *testing.T, apiHandler http.HandlerFunc) *mcp.ClientSession {
-	return connectMode(t, apiHandler, ModeLocal)
+	return connectWith(t, apiHandler, Options{})
 }
 
-func connectMode(t *testing.T, apiHandler http.HandlerFunc, mode Mode) *mcp.ClientSession {
+func connectWith(t *testing.T, apiHandler http.HandlerFunc, opts Options) *mcp.ClientSession {
 	t.Helper()
 
 	api := httptest.NewServer(apiHandler)
@@ -32,7 +32,7 @@ func connectMode(t *testing.T, apiHandler http.HandlerFunc, mode Mode) *mcp.Clie
 	client := pcloud.New("tok", pcloud.RegionUS, pcloud.WithHTTPClient(hc))
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "pcloud", Version: "test"}, nil)
-	New(client).RegisterMode(srv, mode)
+	New(client).Register(srv, opts)
 
 	serverT, clientT := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(context.Background(), serverT, nil); err != nil {
@@ -84,7 +84,7 @@ func TestIntegration_AllToolsRegistered(t *testing.T) {
 // while keeping the cloud-side tools. Exposing download_*/upload_file on a
 // hosted server would touch the server's filesystem, not the user's.
 func TestIntegration_RemoteModeHidesLocalDiskTools(t *testing.T) {
-	cs := connectMode(t, func(w http.ResponseWriter, r *http.Request) {}, ModeRemote)
+	cs := connectWith(t, func(w http.ResponseWriter, r *http.Request) {}, Options{Remote: true})
 	res, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)

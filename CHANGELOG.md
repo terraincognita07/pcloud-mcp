@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Every tool now has a human-readable title.
+
+### Changed
+- Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on
+  a `pcloud.API` interface. Tool names, inputs, descriptions and hints are unchanged.
+
 ## [0.6.0] — 2027-01-01
 
 ### Security

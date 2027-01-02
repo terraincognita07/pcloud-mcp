@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -37,16 +38,22 @@ type Stats struct {
 	Bytes int64
 }
 
+// Source resolves and fetches remote files.
+type Source interface {
+	GetFileLink(ctx context.Context, fileID int64, forceDl bool) (string, error)
+	Download(ctx context.Context, fileURL string, w io.Writer) (int64, error)
+}
+
 // Downloader writes into base. base is cleaned once at construction; every
 // individual write goes through an *os.Root scoped to it, so nothing the API
 // returns can move a write outside this directory.
 type Downloader struct {
-	client *pcloud.Client
+	client Source
 	base   string
 }
 
 // New returns a Downloader rooted at base.
-func New(client *pcloud.Client, base string) *Downloader {
+func New(client Source, base string) *Downloader {
 	return &Downloader{client: client, base: filepath.Clean(base)}
 }
 
