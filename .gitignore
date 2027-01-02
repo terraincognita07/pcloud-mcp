@@ -2,6 +2,7 @@
 /pcloud-mcp
 /pcloud-mcp.exe
 *.exe
+/dist/
 
 # Local secrets — must never be committed
 credentials.json

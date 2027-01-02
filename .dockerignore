@@ -1,6 +1,7 @@
 .git
 .github
 *.exe
+dist
 *_out.txt
 result_*.txt
 *.test
