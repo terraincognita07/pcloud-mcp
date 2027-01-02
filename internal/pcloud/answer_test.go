@@ -115,6 +115,21 @@ func TestSuccessWithoutDataIsAnError(t *testing.T) {
 	}
 }
 
+// TestIncompleteLinkIsAnError: half an address is as useless as none.
+func TestIncompleteLinkIsAnError(t *testing.T) {
+	for _, answer := range []string{
+		`{"result":0,"hosts":["c1.pcloud.com"]}`,
+		`{"result":0,"path":"/x"}`,
+	} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) })
+		for _, name := range []string{"GetFileLink", "GetThumbLink", "GetStreamLink"} {
+			if err := apiMethods[name].call(context.Background(), c); !errors.Is(err, errNoLink) {
+				t.Errorf("%s with %s: err = %v; want errNoLink", name, answer, err)
+			}
+		}
+	}
+}
+
 // freeDestination lets the name check that precedes a move pass, so that h
 // answers the move itself.
 func freeDestination(method string, h http.HandlerFunc) http.HandlerFunc {

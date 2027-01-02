@@ -23,6 +23,7 @@ below is the point of the project, not an afterthought.
 | Token in transit | Access token sent in the POST body, never the URL query. | Token leakage into server/proxy access logs and browser history. |
 | Token at rest | Credentials file is `0600`, written atomically (temp + rename). | Local disclosure / half-written file races. |
 | Token in output | Token never printed to stdout; redacted in `String()` methods. | Leakage via terminal scrollback, screenshots, shell history. |
+| Log | Failed calls are logged by tool and kind of failure, refused requests by count, at most once a minute. Error texts and the tokens sent are left out. | File names, links or a mistyped secret ending up in the log; filling the disk from outside. |
 | OAuth bind | Callback server binds `127.0.0.1`, not `0.0.0.0`. | Other hosts on the LAN reaching/racing the callback. |
 | OAuth state | Random 256-bit `state`, constant-time compared; required on callback. | OAuth CSRF (RFC 6749 §10.12) — binding the attacker's account. |
 | OAuth callback race | A callback without the correct state is rejected over HTTP but does **not** abort setup; only the genuine state completes the flow. | Local process racing the browser to repeatedly kill setup (local DoS). |

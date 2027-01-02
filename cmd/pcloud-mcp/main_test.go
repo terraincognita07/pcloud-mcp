@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/terraincognita07/pcloud-mcp/internal/httpserver"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
@@ -124,5 +127,34 @@ func TestHTTPHandler_DropsIdleSessions(t *testing.T) {
 	time.Sleep(3 * idle)
 	if got := post(session, list).StatusCode; got != http.StatusNotFound {
 		t.Errorf("abandoned session: HTTP %d; want 404", got)
+	}
+}
+
+// TestServerLogsFailedCalls: the log is connected, not only implemented.
+func TestServerLogsFailedCalls(t *testing.T) {
+	var out strings.Builder
+	srv, err := newMCPServer(pcloud.New("tok", pcloud.RegionUS), true, limits{}, slog.New(slog.NewTextHandler(&out, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The name is refused before anything is sent to pCloud.
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "pcloud_save_text", Arguments: map[string]any{"folder_id": 1, "name": "../x", "content": "x"}})
+	if err != nil || !res.IsError {
+		t.Fatalf("res = %+v, err = %v; want a tool error", res, err)
+	}
+	cs.Close()
+	_ = ss.Wait()
+	if !strings.Contains(out.String(), "tool call failed") {
+		t.Errorf("nothing in the log:\n%s", out.String())
 	}
 }

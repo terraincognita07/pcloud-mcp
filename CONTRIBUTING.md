@@ -33,7 +33,8 @@ Common targets (`make help` for the full list):
 The code is layered **one-directionally**:
 
 ```
-cmd → mcpserver → {download, pcloud, safepath}
+cmd → mcpserver → {download, localdir, pcloud, safepath}
+    ↘ scope           (wraps pcloud.API for --folder-id)
     ↘ oauth, config   (wired in cmd; not imported by mcpserver)
     ↘ httpserver      (network boundary for HTTP mode)
 ```
