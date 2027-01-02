@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -716,20 +717,85 @@ func TestDeletePubLink(t *testing.T) {
 	}
 }
 
+// TestUploadFromURL plays pCloud, whose downloadfile replaces a file of the same
+// name. The fetch must therefore never run in the folder the user named, and the
+// file must arrive there under a free name.
 func TestUploadFromURL(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		if !strings.HasSuffix(r.URL.Path, "/downloadfile") || r.PostForm.Get("url") != "https://x/y.jpg" {
-			t.Errorf("endpoint/param wrong: %s %v", r.URL.Path, r.PostForm)
-		}
-		io.WriteString(w, `{"result":0,"metadata":[{"name":"y.jpg","fileid":12,"size":9}]}`)
-	})
-	mds, err := c.UploadFromURL(context.Background(), "https://x/y.jpg", 3)
-	if err != nil {
-		t.Fatalf("UploadFromURL: %v", err)
+	const fetched = `{"result":0,"metadata":[{"name":%q,"fileid":12,"size":9}]}`
+	tests := map[string]struct {
+		name  string // of the fetched file
+		fetch string // answer to downloadfile
+		move  string // answer to renamefile; empty = success
+		want  string // final name; empty = an error
+		calls string
+		err   string
+	}{
+		"free name":      {name: "y.jpg", want: "y.jpg", calls: "createfolder downloadfile listfolder listfolder renamefile deletefolder"},
+		"taken":          {name: "a.txt", want: "a (3).txt", calls: "createfolder downloadfile listfolder listfolder renamefile deletefolder"},
+		"taken dotfile":  {name: ".profile", want: ".profile (2)", calls: "createfolder downloadfile listfolder listfolder renamefile deletefolder"},
+		"refused":        {fetch: `{"result":2000,"error":"bad url"}`, calls: "createfolder downloadfile deletefolder", err: "bad url"},
+		"unknown result": {fetch: `{}`, calls: "createfolder downloadfile", err: "the file would be in the folder \".pcloud-mcp-"},
+		"no metadata":    {fetch: `{"result":0}`, calls: "createfolder downloadfile", err: "the file would be in the folder \".pcloud-mcp-"},
+		"move fails":     {name: "y.jpg", move: `{"result":5000,"error":"internal"}`, calls: "createfolder downloadfile listfolder listfolder renamefile", err: "still in the folder \".pcloud-mcp-"},
 	}
-	if len(mds) != 1 || mds[0].FileID != 12 {
-		t.Errorf("metadata = %+v", mds)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var calls []string
+			var incoming string
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				_ = r.ParseForm()
+				method := strings.TrimPrefix(r.URL.Path, "/")
+				calls = append(calls, method)
+				expect := func(key, want string) {
+					if got := r.PostForm.Get(key); got != want {
+						t.Errorf("%s: %s = %q; want %q", method, key, got, want)
+					}
+				}
+				switch method {
+				case "createfolder":
+					expect("folderid", "3")
+					incoming = r.PostForm.Get("name")
+					fmt.Fprintf(w, `{"result":0,"metadata":{"name":%q,"folderid":77,"isfolder":true}}`, incoming)
+				case "downloadfile":
+					expect("folderid", "77")
+					expect("url", "https://x/y")
+					if tc.fetch != "" {
+						io.WriteString(w, tc.fetch)
+						return
+					}
+					fmt.Fprintf(w, fetched, tc.name)
+				case "listfolder":
+					expect("folderid", "3")
+					io.WriteString(w, `{"result":0,"metadata":{"folderid":3,"isfolder":true,"contents":[{"name":"A.txt","fileid":5},{"name":"a (2).txt","fileid":6},{"name":".profile","fileid":7}]}}`)
+				case "renamefile":
+					expect("fileid", "12")
+					expect("tofolderid", "3")
+					if tc.move != "" {
+						io.WriteString(w, tc.move)
+						return
+					}
+					fmt.Fprintf(w, `{"result":0,"metadata":{"name":%q,"fileid":12,"size":9}}`, r.PostForm.Get("toname"))
+				case "deletefolder":
+					expect("folderid", "77")
+					io.WriteString(w, `{"result":0}`)
+				default:
+					t.Errorf("unexpected %s", method)
+				}
+			})
+			mds, err := c.UploadFromURL(context.Background(), "https://x/y", 3)
+			if got := strings.Join(calls, " "); got != tc.calls {
+				t.Errorf("calls = %s\nwant    %s", got, tc.calls)
+			}
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Errorf("err = %v; want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil || len(mds) != 1 || mds[0].Name != tc.want || mds[0].FileID != 12 {
+				t.Errorf("files = %+v, err = %v; want %q", mds, err, tc.want)
+			}
+		})
 	}
 }
 

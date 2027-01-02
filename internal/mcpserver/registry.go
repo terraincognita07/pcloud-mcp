@@ -265,7 +265,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_upload_from_url",
 		title:       "Upload from URL",
-		description: "Have pCloud fetch a remote URL directly into a folder (folder_id 0 = root). The bytes go from the source straight to pCloud, never through this server — so it works in HTTP mode too. Outward-facing (fetches an external URL into your account) — confirm intent. Returns the new file(s).",
+		description: "Have pCloud fetch a remote URL directly into a folder (folder_id 0 = root). The bytes go from the source straight to pCloud, never through this server — so it works in HTTP mode too. Outward-facing (fetches an external URL into your account) — confirm intent. If the name is already taken, the existing file stays and the new one is stored as \"name (2).ext\"; check the returned name.",
 		effect:      additive,
 	}, s.UploadFromURL)
 }
