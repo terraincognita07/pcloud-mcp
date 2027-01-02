@@ -13,6 +13,8 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
   file that was there. Folders get the same check.
+- Sharing refuses an expiry date that is unreadable or past and a download limit below 1. A negative limit
+  used to be dropped, which created a link without any limit.
 - Downloads no longer replace local files: if the name is taken, the download fails and the file stays as
   it was. The name of a downloaded folder gets the same containment as the names inside it.
 - A folder download checks all names and local files before it writes anything. If it still fails partway,

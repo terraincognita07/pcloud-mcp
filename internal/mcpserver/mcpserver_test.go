@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -677,5 +678,43 @@ func TestAPIErrorPropagates(t *testing.T) {
 	})
 	if _, _, err := s.ListFolder(context.Background(), nil, ListFolderInput{FolderID: 123}); err == nil {
 		t.Error("expected API error to propagate to the tool handler")
+	}
+}
+
+// TestShare_RefusesBadLimits: a restriction that cannot be applied must stop the
+// link from being created, never be dropped.
+func TestShare_RefusesBadLimits(t *testing.T) {
+	future := time.Now().UTC().Add(time.Hour).Format(time.DateTime)
+	past := time.Now().UTC().Add(-time.Minute).Format(time.DateTime)
+	tests := []struct {
+		name, expire string
+		max          *int64
+		ok           bool
+	}{
+		{"no limits", "", nil, true},
+		{"future date, one download", future, int64Ptr(1), true},
+		{"zero downloads", "", int64Ptr(0), false},
+		{"negative downloads", "", int64Ptr(-1), false},
+		{"date in words", "tomorrow", nil, false},
+		{"date without time", "2099-01-01", nil, false},
+		{"no such day", "2099-02-30 00:00:00", nil, false},
+		{"past date", past, nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := 0
+			s, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				sent++
+				io.WriteString(w, `{"result":0,"link":"https://pub/x","linkid":1}`)
+			})
+			_, _, errFile := s.ShareFile(context.Background(), nil, ShareFileInput{FileID: 1, ExpireDate: tc.expire, MaxDownloads: tc.max})
+			_, _, errFolder := s.ShareFolder(context.Background(), nil, ShareFolderInput{FolderID: 1, ExpireDate: tc.expire, MaxDownloads: tc.max})
+			if tc.ok && (errFile != nil || errFolder != nil || sent != 2) {
+				t.Errorf("file: %v, folder: %v, sent %d; want two links", errFile, errFolder, sent)
+			}
+			if !tc.ok && (errFile == nil || errFolder == nil || sent != 0) {
+				t.Errorf("file: %v, folder: %v, sent %d; want two refusals and no request", errFile, errFolder, sent)
+			}
+		})
 	}
 }
