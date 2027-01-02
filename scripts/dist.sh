@@ -1,7 +1,13 @@
 #!/bin/sh
 # Builds the release files into dist/: one archive per platform, SHA256SUMS over
 # them, and VERSION and NOTES.md for the release workflow. Run it as `make dist`.
+#
+# The same commit and Go version give the same bytes, so anyone can rebuild a
+# release and compare. Needs GNU tar and zip.
 set -eu
+umask 022
+export TZ=UTC
+date=@$(git log -1 --format=%ct)
 
 version=$(go run ./cmd/pcloud-mcp version 2>&1 | awk '{print $2}')
 
@@ -24,10 +30,13 @@ for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 
 	mkdir "dist/$name"
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "dist/$name/$bin" ./cmd/pcloud-mcp
 	cp LICENSE README.md "dist/$name/"
+	chmod 644 "dist/$name"/*.md "dist/$name/LICENSE"
 	if [ "$os" = windows ]; then
-		(cd dist && zip -qr "$name.zip" "$name")
+		touch -d "$date" "dist/$name"/* "dist/$name"
+		(cd dist && zip -qX "$name.zip" "$name" "$name/LICENSE" "$name/README.md" "$name/$bin")
 	else
-		tar -C dist -czf "dist/$name.tar.gz" "$name"
+		tar -C dist --sort=name --owner=0 --group=0 --numeric-owner --mtime="$date" -cf - "$name" |
+			gzip -n > "dist/$name.tar.gz"
 	fi
 	rm -r "dist/$name"
 done
