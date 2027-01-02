@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -115,11 +116,41 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("pcloud %s: result %d: %s", e.Method, e.Result, e.Message)
 }
 
-// envelope is the common header every pCloud JSON response carries.
+// envelope is the common header every pCloud JSON response carries. Result is a
+// pointer so that a missing code is not mistaken for 0, which means success.
 type envelope struct {
-	Result int    `json:"result"`
+	Result *int   `json:"result"`
 	Error  string `json:"error"`
 }
+
+// readMethods are the API methods that change nothing. Any other method is
+// treated as a change, so a method left out here errs on the side of a warning.
+var readMethods = map[string]bool{
+	"checksumfile": true,
+	"getaudiolink": true,
+	"getfilelink":  true,
+	"getthumblink": true,
+	"getvideolink": true,
+	"listfolder":   true,
+	"userinfo":     true,
+}
+
+// ErrOutcomeUnknown marks a failed change that pCloud may have carried out all
+// the same, because the request was sent but no usable answer came back.
+var ErrOutcomeUnknown = errors.New("the change may still have happened, check pCloud before repeating it")
+
+// noAnswer wraps err, which left method without a usable answer.
+func noAnswer(method string, err error) error {
+	if readMethods[method] {
+		return fmt.Errorf("pcloud %s: %w", method, err)
+	}
+	return fmt.Errorf("pcloud %s: %w; %w", method, err, ErrOutcomeUnknown)
+}
+
+var (
+	errNoMetadata = errors.New("no metadata in the answer")
+	errNoLink     = errors.New("no link in the answer")
+)
 
 // Metadata describes a file or folder as returned by the API. The numeric IDs
 // (folder/file/parent) are int64; only the fields the server actually populates
@@ -144,8 +175,7 @@ type Metadata struct {
 }
 
 // call performs a form-encoded POST to /method with the access token in the
-// body, then decodes the JSON response into out (which must embed envelope so
-// the result code can be checked). It is the single choke point for auth and
+// body, then decodes the JSON response into out. It is the single choke point for auth and
 // error handling.
 func (c *Client) call(ctx context.Context, method string, params url.Values, out interface{}) error {
 	if params == nil {
@@ -169,31 +199,53 @@ func (c *Client) call(ctx context.Context, method string, params url.Values, out
 func (c *Client) do(req *http.Request, method string, out interface{}) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("pcloud %s: %w", method, err)
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" { // never reached pCloud
+			return fmt.Errorf("pcloud %s: %w", method, err)
+		}
+		return noAnswer(method, err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("pcloud %s: read body: %w", method, err)
+		return noAnswer(method, fmt.Errorf("read body: %w", err))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("pcloud %s: http %d", method, resp.StatusCode)
+		return noAnswer(method, fmt.Errorf("http %d", resp.StatusCode))
 	}
 
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
-		return fmt.Errorf("pcloud %s: decode envelope: %w", method, err)
+		return noAnswer(method, fmt.Errorf("decode envelope: %w", err))
 	}
-	if env.Result != 0 {
-		return &APIError{Result: env.Result, Message: env.Error, Method: method}
+	if env.Result == nil {
+		return noAnswer(method, errors.New("no result code in the answer"))
+	}
+	if *env.Result != 0 {
+		return &APIError{Result: *env.Result, Message: env.Error, Method: method}
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
-			return fmt.Errorf("pcloud %s: decode payload: %w", method, err)
+			return noAnswer(method, fmt.Errorf("decode payload: %w", err))
 		}
 	}
 	return nil
+}
+
+// callMetadata is call for the methods that answer with one file or folder. An
+// answer without it is an error, never an empty entry with id 0.
+func (c *Client) callMetadata(ctx context.Context, method string, params url.Values) (*Metadata, error) {
+	var out struct {
+		Metadata *Metadata `json:"metadata"`
+	}
+	if err := c.call(ctx, method, params, &out); err != nil {
+		return nil, err
+	}
+	if out.Metadata == nil {
+		return nil, noAnswer(method, errNoMetadata)
+	}
+	return out.Metadata, nil
 }
 
 // ListFolder returns the metadata for folderID. When recursive is true the whole
@@ -205,14 +257,7 @@ func (c *Client) ListFolder(ctx context.Context, folderID int64, recursive bool)
 	if recursive {
 		params.Set("recursive", "1")
 	}
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "listfolder", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "listfolder", params)
 }
 
 // StatFolder returns folderID's own metadata, including its parent, without
@@ -221,14 +266,7 @@ func (c *Client) StatFolder(ctx context.Context, folderID int64) (*Metadata, err
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(folderID, 10))
 	params.Set("nofiles", "1")
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "listfolder", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "listfolder", params)
 }
 
 // GetFileLink resolves a direct, time-limited download URL for fileID. forceDl
@@ -387,7 +425,7 @@ func (c *Client) UploadFile(ctx context.Context, folderID int64, filename string
 		return nil, err
 	}
 	if len(out.Metadata) == 0 {
-		return nil, fmt.Errorf("pcloud uploadfile: no metadata returned")
+		return nil, noAnswer("uploadfile", errNoMetadata)
 	}
 	return &out.Metadata[0], nil
 }
@@ -399,14 +437,7 @@ func (c *Client) CreateFolder(ctx context.Context, parentID int64, name string) 
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(parentID, 10))
 	params.Set("name", name)
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "createfolder", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "createfolder", params)
 }
 
 // DeleteFile deletes fileID. pCloud routes the delete to its Trash, where
@@ -482,14 +513,7 @@ func (c *Client) RenameFile(ctx context.Context, fileID int64, toFolderID *int64
 	if newName != "" {
 		params.Set("toname", newName)
 	}
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "renamefile", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "renamefile", params)
 }
 
 // RenameFolder renames and/or moves folderID, mirroring RenameFile (nil
@@ -522,14 +546,7 @@ func (c *Client) RenameFolder(ctx context.Context, folderID int64, toFolderID *i
 	if newName != "" {
 		params.Set("toname", newName)
 	}
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "renamefolder", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "renamefolder", params)
 }
 
 // CopyFile copies fileID into toFolderID (optionally under newName) and returns
@@ -543,14 +560,7 @@ func (c *Client) CopyFile(ctx context.Context, fileID, toFolderID int64, newName
 	if newName != "" {
 		params.Set("toname", newName)
 	}
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "copyfile", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "copyfile", params)
 }
 
 // CopyFolder copies folderID and its contents into toFolderID (optionally under
@@ -564,14 +574,7 @@ func (c *Client) CopyFolder(ctx context.Context, folderID, toFolderID int64, new
 	if newName != "" {
 		params.Set("toname", newName)
 	}
-	var out struct {
-		envelope
-		Metadata Metadata `json:"metadata"`
-	}
-	if err := c.call(ctx, "copyfolder", params, &out); err != nil {
-		return nil, err
-	}
-	return &out.Metadata, nil
+	return c.callMetadata(ctx, "copyfolder", params)
 }
 
 // UserInfo holds the account fields returned by userinfo.
@@ -613,15 +616,18 @@ func (c *Client) ChecksumFile(ctx context.Context, fileID int64) (*FileChecksums
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	var out struct {
 		envelope
-		Metadata Metadata `json:"metadata"`
-		SHA1     string   `json:"sha1"`
-		SHA256   string   `json:"sha256"`
-		MD5      string   `json:"md5"`
+		Metadata *Metadata `json:"metadata"`
+		SHA1     string    `json:"sha1"`
+		SHA256   string    `json:"sha256"`
+		MD5      string    `json:"md5"`
 	}
 	if err := c.call(ctx, "checksumfile", params, &out); err != nil {
 		return nil, err
 	}
-	return &FileChecksums{Metadata: out.Metadata, SHA1: out.SHA1, SHA256: out.SHA256, MD5: out.MD5}, nil
+	if out.Metadata == nil {
+		return nil, noAnswer("checksumfile", errNoMetadata)
+	}
+	return &FileChecksums{Metadata: *out.Metadata, SHA1: out.SHA1, SHA256: out.SHA256, MD5: out.MD5}, nil
 }
 
 // DeletePubLink deletes the public link with linkID, revoking access through it.
@@ -676,6 +682,9 @@ func (c *Client) GetFilePubLink(ctx context.Context, fileID int64, opts LinkOpti
 	if err := c.call(ctx, "getfilepublink", params, &out); err != nil {
 		return nil, err
 	}
+	if out.Link == "" {
+		return nil, noAnswer("getfilepublink", errNoLink)
+	}
 	return &out.PubLinkResult, nil
 }
 
@@ -691,6 +700,9 @@ func (c *Client) GetFolderPubLink(ctx context.Context, folderID int64, opts Link
 	}
 	if err := c.call(ctx, "getfolderpublink", params, &out); err != nil {
 		return nil, err
+	}
+	if out.Link == "" {
+		return nil, noAnswer("getfolderpublink", errNoLink)
 	}
 	return &out.PubLinkResult, nil
 }
@@ -711,6 +723,9 @@ func (c *Client) UploadFromURL(ctx context.Context, remoteURL string, folderID i
 	// download for us — this is the upload-from-URL path.
 	if err := c.call(ctx, "downloadfile", params, &out); err != nil {
 		return nil, err
+	}
+	if len(out.Metadata) == 0 {
+		return nil, noAnswer("downloadfile", errNoMetadata)
 	}
 	return out.Metadata, nil
 }
@@ -796,8 +811,8 @@ func ExchangeOAuthCode(ctx context.Context, httpc *http.Client, host, clientID, 
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("pcloud oauth2_token: decode: %w", err)
 	}
-	if out.Result != 0 {
-		return nil, &APIError{Result: out.Result, Message: out.Error, Method: "oauth2_token"}
+	if out.Result != nil && *out.Result != 0 {
+		return nil, &APIError{Result: *out.Result, Message: out.Error, Method: "oauth2_token"}
 	}
 	if out.AccessToken == "" {
 		return nil, fmt.Errorf("pcloud oauth2_token: empty access token in response")
