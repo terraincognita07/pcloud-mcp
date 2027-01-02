@@ -9,9 +9,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -225,23 +228,114 @@ func TestReadFile_Image(t *testing.T) {
 	}
 }
 
-func TestReadFile_TooLargeReturnsLink(t *testing.T) {
+// readServer serves body as the content of every file.
+func readServer(t *testing.T, body string) *Server {
 	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/getfilelink"):
-			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl/big.bin"}`)
-		case strings.HasPrefix(r.URL.Path, "/dl/"):
-			io.WriteString(w, "0123456789")
-		default:
-			t.Errorf("unexpected %s", r.URL.Path)
+		if r.URL.Path == "/getfilelink" {
+			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl/x"}`)
+			return
 		}
+		io.WriteString(w, body)
 	})
-	res, out, err := s.ReadFile(context.Background(), nil, ReadFileInput{FileID: 3, MaxBytes: 4})
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+	return s
+}
+
+// TestReadFile_Kinds: what comes back for each sort of file, and that a link
+// always says why there is no content.
+func TestReadFile_Kinds(t *testing.T) {
+	const jpeg = "\xff\xd8\xff\xe0"
+	utf16le := "\xff\xfe" + "h\x00i\x00 \x00\x1f\x04\x3d\xd8\x00\xde" // "hi П😀"
+	utf16be := "\xfe\xff" + "\x00h\x00i\x00 \x04\x1f\xd8\x3d\xde\x00"
+	tests := []struct {
+		name, body, kind, want string // want: the text, or a word of the reason
+	}{
+		{"empty", "", "text", ""},
+		{"utf-8", "Привет", "text", "Привет"},
+		{"utf-8 with mark", "\xef\xbb\xbfПривет", "text", "Привет"},
+		{"utf-16 little endian", utf16le, "text", "hi П😀"},
+		{"utf-16 big endian", utf16be, "text", "hi П😀"},
+		{"utf-16 cut in half", utf16le + "x", "link", "UTF-16"},
+		{"windows-1251", "\xcf\xf0\xe8\xe2\xe5\xf2, world", "link", "Windows-1251"},
+		{"binary", "\x00\x01\x02\x03", "link", "neither text nor an image"},
+		{"image at the limit", jpeg + strings.Repeat("x", maxInlineImage-len(jpeg)), "image", ""},
+		{"image over the limit", jpeg + strings.Repeat("x", maxInlineImage-len(jpeg)+1), "link", "pcloud_get_thumbnail"},
+		{"text over the limit", strings.Repeat("x", maxReadFile+1), "link", "10 MiB"},
 	}
-	if out.Kind != "link" || out.Link == "" || res != nil {
-		t.Errorf("expected link fallback for over-cap file, out=%+v res=%v", out, res)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res, out, err := readServer(t, tc.body).ReadFile(context.Background(), nil, ReadFileInput{FileID: 3})
+			if err != nil || out.Kind != tc.kind {
+				t.Fatalf("out = %+v, err = %v; want kind %q", out, err, tc.kind)
+			}
+			switch tc.kind {
+			case "text":
+				if len(res.Content) != 1 || res.Content[0].(*mcp.TextContent).Text != tc.want {
+					t.Errorf("content = %+v; want exactly %q", res.Content, tc.want)
+				}
+			case "link":
+				if res != nil || out.Link == "" || !strings.Contains(out.Reason, tc.want) {
+					t.Errorf("res = %v, out = %+v; want a link and a reason with %q", res, out, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestReadFile_Paging follows the notes the way a model would. The parts must
+// join back into the text, stay within the limit and never split a character.
+func TestReadFile_Paging(t *testing.T) {
+	text := strings.Repeat("Жук 🐞 ", 60_000) // 1, 2 and 4 byte characters
+	s := readServer(t, text)
+	for _, size := range []int{1, 0, 100_001, 1 << 30} {
+		body := text
+		if size == 1 {
+			body = text[:30] // one character at a time is enough on a short text
+			s := readServer(t, body)
+			checkPaging(t, s, body, size, utf8.UTFMax)
+			continue
+		}
+		limit := size
+		if size == 0 {
+			limit = defaultTextPage
+		}
+		checkPaging(t, s, body, size, min(limit, maxTextPage))
+	}
+	for _, offset := range []int{-1, len(text) + 1} {
+		if _, _, err := s.ReadFile(context.Background(), nil, ReadFileInput{FileID: 3, Offset: offset}); err == nil {
+			t.Errorf("offset %d accepted", offset)
+		}
+	}
+}
+
+func checkPaging(t *testing.T, s *Server, text string, maxBytes, limit int) {
+	t.Helper()
+	next := regexp.MustCompile(`offset=(\d+)\.\]$`)
+	var got strings.Builder
+	for offset := 0; ; {
+		res, _, err := s.ReadFile(context.Background(), nil, ReadFileInput{FileID: 3, Offset: offset, MaxBytes: maxBytes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := res.Content[0].(*mcp.TextContent).Text
+		if page == "" || len(page) > limit || !utf8.ValidString(page) {
+			t.Fatalf("max_bytes=%d offset=%d: part of %d bytes, valid=%v; want 1..%d", maxBytes, offset, len(page), utf8.ValidString(page), limit)
+		}
+		got.WriteString(page)
+		if len(res.Content) != 2 {
+			t.Fatalf("max_bytes=%d offset=%d: a part must carry a note", maxBytes, offset)
+		}
+		note := res.Content[1].(*mcp.TextContent).Text
+		m := next.FindStringSubmatch(note)
+		if m == nil {
+			if !strings.Contains(note, "end of the file") {
+				t.Errorf("last note = %q", note)
+			}
+			break
+		}
+		offset, _ = strconv.Atoi(m[1])
+	}
+	if got.String() != text {
+		t.Errorf("max_bytes=%d: the parts do not join back into the text", maxBytes)
 	}
 }
 

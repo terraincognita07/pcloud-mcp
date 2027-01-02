@@ -126,7 +126,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_read_file",
 		title:       "Read file",
-		description: "Read a pCloud file by file_id and return its content inline: text files (md/json/txt/code) as text, viewable images (JPEG/PNG/GIF/WebP) as an image the model can see. Files larger than max_bytes (default 5 MiB, max 10 MiB) or non-text/non-image binaries return a temporary download link instead of content, so a large file never overflows the context. Works in both stdio and HTTP modes.",
+		description: "Read a pCloud file by file_id and return its content inline: text files (md/json/txt/code) as text, viewable images (JPEG/PNG/GIF/WebP) as an image the model can see. A long text comes in parts (64 KiB by default); each part ends with a note that gives the offset for the next one. Text must be UTF-8 or UTF-16. Files over 10 MiB, images over 5 MiB and other binaries return a temporary download link and the reason instead of content. Works in both stdio and HTTP modes.",
 		effect:      readOnly,
 	}, contentOnly(s.ReadFile))
 

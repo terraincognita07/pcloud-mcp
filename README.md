@@ -208,7 +208,7 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 |---|---|---|
 | `pcloud_list_folder` | read-only | List a folder's contents (`folder_id` 0 = root); paged (`offset`/`limit`) so large folders don't overflow the context. |
 | `pcloud_get_thumbnail` | read-only | Return a small JPEG preview of an image/video inline (works for BMP etc.) — for cheap visual scanning/identification. |
-| `pcloud_read_file` | read-only | Return a file's content inline — text as text, viewable images as image; oversized/binary files return a temporary link. |
+| `pcloud_read_file` | read-only | Return a file's content inline — text in parts of 64 KiB, viewable images as image; oversized/binary files return a temporary link and the reason. |
 | `pcloud_account_info` | read-only | Account email, storage quota and used space, premium status. |
 | `pcloud_file_info` | read-only | One file's metadata (size, type, dates) and content hashes, without downloading. |
 | `pcloud_get_media_link` | read-only | Temporary streaming link for a video/audio file. |
