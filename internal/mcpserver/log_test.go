@@ -14,7 +14,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/terraincognita07/pcloud-mcp/internal/localdir"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
+	"github.com/terraincognita07/pcloud-mcp/internal/scope"
 )
 
 // TestFailedCallsAreLogged goes through the protocol. Each failure must leave one
@@ -40,7 +42,9 @@ func TestFailedCallsAreLogged(t *testing.T) {
 	}{
 		{"pcloud_list_folder", args{"folder_id": 1}, ""},
 		{"pcloud_delete_file", args{"file_id": 1}, "pcloud deletefile: result 2009"},
-		{"pcloud_delete_folder", args{"folder_id": 1}, "other, outcome unknown"},
+		{"pcloud_delete_folder", args{"folder_id": 1}, "pcloud answered HTTP 502, outcome unknown"},
+		{"pcloud_share_file", args{"file_id": 1, "expire_date": "private-name"}, "invalid arguments"},
+		{"pcloud_delete_file", args{"file_id": "private-name"}, "invalid arguments"},
 		{"pcloud_move_file", args{"file_id": 1, "to_folder_id": 2, "new_name": "private-name"}, "name already taken"},
 		{"pcloud_save_text", args{"folder_id": 1, "name": "../private-name", "content": "x"}, "unsafe name"},
 		{"pcloud_upload_file", args{"folder_id": 1, "local_path": filepath.Join(t.TempDir(), "..", "..", "..", "private-name")}, "local folder not allowed"},
@@ -73,6 +77,8 @@ func TestReason(t *testing.T) {
 	for want, err := range map[string]error{
 		"pcloud went silent":                  fmt.Errorf("x: %w", pcloud.ErrStalled),
 		"pcloud went silent, outcome unknown": fmt.Errorf("x: %w; %w", pcloud.ErrStalled, pcloud.ErrOutcomeUnknown),
+		"refused by the pCloud folder limit":  fmt.Errorf("x: %w", scope.ErrScopeFolder),
+		"not a regular file":                  fmt.Errorf("x: %w", localdir.ErrNotFile),
 		"cancelled by the client":             fmt.Errorf("x: %w", context.Canceled),
 		"other":                               errors.New("open /home/me/private-name: no such file"),
 	} {

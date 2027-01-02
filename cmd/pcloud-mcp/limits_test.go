@@ -31,6 +31,7 @@ func TestParseServeArgs(t *testing.T) {
 		{name: "local dir flag", args: []string{"--local-dir", "/a b"}, env: map[string]string{envLocalDir: "/c"}, want: limits{localDir: "/a b"}},
 		{name: "local dir env", env: map[string]string{envLocalDir: "/c"}, want: limits{localDir: "/c"}},
 
+		{name: "empty http address", args: []string{"--http", ""}, wantErr: true},
 		// A limit that cannot be understood must stop the server.
 		{name: "bad env bool", env: map[string]string{envReadOnly: "yes please"}, wantErr: true},
 		{name: "bad env folder", env: map[string]string{envFolderID: "Work"}, wantErr: true},

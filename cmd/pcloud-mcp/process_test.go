@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -74,6 +75,7 @@ func TestProcess_ExitCodes(t *testing.T) {
 	}{
 		{"version", []string{"version"}, nil, 0, version},
 		{"help", []string{"--help"}, nil, 0, "Usage:"},
+		{"serve help", []string{"serve", "-h"}, nil, 0, "-local-dir"},
 		{"unknown command", []string{"srve"}, nil, 2, "Usage:"},
 		{"no arguments mean serve", nil, noCreds, 1, "pcloud-mcp auth"},
 		{"no credentials", []string{"serve"}, noCreds, 1, "pcloud-mcp auth"},
@@ -103,6 +105,39 @@ func TestProcess_Stdio(t *testing.T) {
 	names := toolNames(t, &mcp.CommandTransport{Command: cmd})
 	if len(names) != 21 || !slices.Contains(names, "pcloud_download_file") {
 		t.Errorf("local tools = %v; want all 21\n%s", names, stderr)
+	}
+}
+
+// TestProcess_StdioStopsOnSignal: a stop from outside is a normal end here too.
+func TestProcess_StdioStopsOnSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM")
+	}
+	cmd, stderr := program(t, []string{"serve"})
+	stdin, err := cmd.StdinPipe() // stays open: the client is still there
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	hung := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+	defer hung.Stop()
+	// The first answer shows that the signal handler is in place.
+	io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`+"\n")
+	if _, err := stdout.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("after SIGTERM: %v\n%s", err, stderr)
 	}
 }
 

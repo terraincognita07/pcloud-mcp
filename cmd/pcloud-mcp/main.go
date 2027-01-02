@@ -23,6 +23,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -65,7 +67,7 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -134,7 +136,9 @@ func runServe(args []string) error {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// `docker stop`, systemd and some MCP hosts send SIGTERM, not SIGINT. Either
+	// is a request to finish in order: calls in progress get to clean up.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if httpAddr != "" {
@@ -196,7 +200,27 @@ func serveStdio(ctx context.Context, client pcloud.API, lim limits, logger *slog
 		return err
 	}
 	logger.Info("pcloud-mcp serving over stdio", "version", version)
-	return srv.Run(ctx, &mcp.StdioTransport{})
+	return runUntilDone(ctx, srv, &mcp.StdioTransport{})
+}
+
+// runUntilDone serves one client until it hangs up or ctx ends. Both are the
+// normal end. Run returns only after the calls in progress have returned, so a
+// download has removed its temporary file by then. The SDK cancels those calls
+// when the client hangs up, but not when ctx ends; the middleware does that.
+func runUntilDone(ctx context.Context, srv *mcp.Server, t mcp.Transport) error {
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(callCtx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			callCtx, cancel := context.WithCancel(callCtx)
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)()
+			return next(callCtx, method, req)
+		}
+	})
+	err := srv.Run(ctx, t)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // serveHTTP runs the remote tool set over bearer-authenticated HTTP. The token
@@ -206,11 +230,6 @@ func serveHTTP(ctx context.Context, addr string, client pcloud.API, lim limits, 
 	if token == "" {
 		return fmt.Errorf("HTTP mode requires PCLOUD_MCP_TOKEN (a long random secret clients send as a bearer token)")
 	}
-	// `docker stop` and systemd send SIGTERM, not SIGINT; treat it as a request
-	// for the same graceful shutdown so in-flight calls get their grace period.
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
-	defer stop()
-
 	srv, err := newMCPServer(client, true, lim, logger)
 	if err != nil {
 		return err

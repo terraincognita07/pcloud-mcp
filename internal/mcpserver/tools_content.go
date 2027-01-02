@@ -70,12 +70,12 @@ func normalizeThumbSize(size string) (string, error) {
 	}
 	w, h, ok := strings.Cut(size, "x")
 	if !ok {
-		return "", fmt.Errorf("size %q must be WIDTHxHEIGHT, e.g. 256x256", size)
+		return "", badInput("size %q must be WIDTHxHEIGHT, e.g. 256x256", size)
 	}
 	wi, err1 := strconv.Atoi(w)
 	hi, err2 := strconv.Atoi(h)
 	if err1 != nil || err2 != nil || wi < minThumbDim || hi < minThumbDim || wi > maxThumbDim || hi > maxThumbDim {
-		return "", fmt.Errorf("size %q out of range; each dimension must be %d..%d", size, minThumbDim, maxThumbDim)
+		return "", badInput("size %q out of range; each dimension must be %d..%d", size, minThumbDim, maxThumbDim)
 	}
 	return strconv.Itoa(wi) + "x" + strconv.Itoa(hi), nil
 }
@@ -211,7 +211,7 @@ func textPage(text string, offset, limit int) (page, note string, err error) {
 	}
 	limit = min(max(limit, utf8.UTFMax), maxTextPage) // at least one character, or paging would stall
 	if offset < 0 || offset > len(text) {
-		return "", "", fmt.Errorf("offset %d is outside the text, which has %d bytes", offset, len(text))
+		return "", "", badInput("offset %d is outside the text, which has %d bytes", offset, len(text))
 	}
 	start := charStart(text, offset)
 	end := charStart(text, min(start+limit, len(text)))

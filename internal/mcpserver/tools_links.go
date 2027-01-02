@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,15 +23,15 @@ func linkOptions(expire, password string, maxDownloads *int64) (pcloud.LinkOptio
 	if expire != "" {
 		at, err := time.Parse(time.DateTime, expire)
 		if err != nil {
-			return opts, fmt.Errorf("expire_date must look like '2030-12-31 23:59:59' (UTC), got %q; no link was created", expire)
+			return opts, badInput("expire_date must look like '2030-12-31 23:59:59' (UTC), got %q; no link was created", expire)
 		}
 		if !at.After(time.Now()) {
-			return opts, fmt.Errorf("expire_date %s UTC is in the past; no link was created", expire)
+			return opts, badInput("expire_date %s UTC is in the past; no link was created", expire)
 		}
 	}
 	if maxDownloads != nil {
 		if *maxDownloads < 1 {
-			return opts, fmt.Errorf("max_downloads must be at least 1, got %d; omit it for no limit; no link was created", *maxDownloads)
+			return opts, badInput("max_downloads must be at least 1, got %d; omit it for no limit; no link was created", *maxDownloads)
 		}
 		opts.MaxDownloads = *maxDownloads
 	}
