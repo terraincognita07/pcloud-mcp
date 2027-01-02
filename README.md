@@ -229,10 +229,10 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 |---|---|---|
 | `pcloud_list_folder` | read-only | List a folder's contents (`folder_id` 0 = root); paged (`offset`/`limit`) so large folders don't overflow the context. |
 | `pcloud_get_thumbnail` | read-only | Return a small JPEG preview of an image/video inline (works for BMP etc.) — for cheap visual scanning/identification. |
-| `pcloud_read_file` | read-only | Return a file's content inline — text in parts of 64 KiB, viewable images as image; oversized/binary files return a temporary link and the reason. |
+| `pcloud_read_file` | read-only | Return a file's content inline — text in parts of 64 KiB, viewable images as image; oversized/binary files return a temporary link¹ and the reason. |
 | `pcloud_account_info` | read-only | Account email, storage quota and used space, premium status. |
 | `pcloud_file_info` | read-only | One file's metadata (size, type, dates) and content hashes, without downloading. |
-| `pcloud_get_media_link` | read-only | Temporary streaming link for a video/audio file. |
+| `pcloud_get_media_link` | read-only | Temporary streaming link¹ for a video/audio file. |
 | `pcloud_download_file` | additive | Download one file to a local directory (fails rather than replace a local file). |
 | `pcloud_download_folder` | additive | Mirror a folder tree locally (traversal-checked; fails rather than replace a local file). |
 | `pcloud_upload_file` | additive | Upload a local file into a folder (a name conflict is stored as `name (2).ext`, never overwritten). |
@@ -248,6 +248,10 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 | `pcloud_delete_link` | additive | Revoke a public (download) link by id (the shared file/folder is untouched). |
 | `pcloud_delete_file` | **destructive** | Delete a file (moved to pCloud's time-limited Trash). |
 | `pcloud_delete_folder` | **destructive** | Delete a folder and all its contents recursively (moved to pCloud's time-limited Trash). |
+
+¹ pCloud binds temporary links to the IP address that asked for them. They open on the machine that runs
+the server and on its network. With a remote server they do **not** open on your phone or computer; use
+`pcloud_share_file` there.
 
 ## Security
 

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -132,5 +133,16 @@ func TestZeroEffectIsDestructive(t *testing.T) {
 	}
 	if (Options{ReadOnly: true}).allows(s) {
 		t.Error("a tool without an effect must not be available in read-only mode")
+	}
+}
+
+// TestLinkToolsSayWhereTheLinkOpens: otherwise the model gives the user a link
+// that pCloud refuses on the user's own device.
+func TestLinkToolsSayWhereTheLinkOpens(t *testing.T) {
+	want := map[string]bool{"pcloud_read_file": true, "pcloud_get_media_link": true}
+	for name, tool := range listTools(t, Options{Remote: true}) {
+		if got := strings.Contains(tool.Description, linkReach); got != want[name] {
+			t.Errorf("%s: mentions where the link opens = %v; want %v", name, got, want[name])
+		}
 	}
 }

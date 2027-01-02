@@ -69,6 +69,12 @@ func (s spec) annotations() *mcp.ToolAnnotations {
 	return a
 }
 
+// linkReach keeps the model from handing the user a link that cannot open. pCloud
+// answers 410 "This link was generated for another IP address", and with a remote
+// server that is every device the user has.
+const linkReach = "The link opens only from the network address of the machine that runs this server; " +
+	"to open the file anywhere else, a public share link is needed."
+
 type registry struct {
 	server *mcp.Server
 	opts   Options
@@ -129,7 +135,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_read_file",
 		title:       "Read file",
-		description: "Read a pCloud file by file_id and return its content inline: text files (md/json/txt/code) as text, viewable images (JPEG/PNG/GIF/WebP) as an image the model can see. A long text comes in parts (64 KiB by default); each part ends with a note that gives the offset for the next one. Text must be UTF-8 or UTF-16. Files over 10 MiB, images over 5 MiB and other binaries return a temporary download link and the reason instead of content. Works in both stdio and HTTP modes.",
+		description: "Read a pCloud file by file_id and return its content inline: text files (md/json/txt/code) as text, viewable images (JPEG/PNG/GIF/WebP) as an image the model can see. A long text comes in parts (64 KiB by default); each part ends with a note that gives the offset for the next one. Text must be UTF-8 or UTF-16. Files over 10 MiB, images over 5 MiB and other binaries return a temporary download link and the reason instead of content. " + linkReach + " Works in both stdio and HTTP modes.",
 		effect:      readOnly,
 	}, contentOnly(s.ReadFile))
 
@@ -150,7 +156,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_get_media_link",
 		title:       "Get streaming link",
-		description: "Get a temporary streaming URL for a video or audio file by file_id (set audio=true for audio). Read-only.",
+		description: "Get a temporary streaming URL for a video or audio file by file_id (set audio=true for audio). " + linkReach + " Read-only.",
 		effect:      readOnly,
 	}, s.GetMediaLink)
 

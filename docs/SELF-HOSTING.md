@@ -19,6 +19,10 @@ remains is everything that makes sense remotely:
 - **save text** → Claude writes a note/doc straight into pCloud
 - **fetch from a URL** → have pCloud pull a remote file straight into a folder (bytes never pass through this server)
 
+Temporary links, which `pcloud_read_file` and `pcloud_get_media_link` return, do not
+open on your devices: pCloud accepts them only from the server's own IP address.
+Ask for a public link (`pcloud_share_file`) instead.
+
 To move a binary file between clouds you still go through links or a machine with
 the local tools; an MCP tool argument cannot carry file bytes.
 
