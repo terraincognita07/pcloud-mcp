@@ -15,6 +15,10 @@ account — list, download, upload, organize, and share files in plain language.
 with no runtime dependencies, designed so that an agent holding both a full-access cloud token and
 local filesystem access stays safely within the bounds you set.
 
+> [!NOTE]
+> This is an independent community project. It is not made, endorsed, or supported by pCloud, which
+> runs its own [pCloud MCP](https://help.pcloud.com/article/pcloud-mcp-server) service.
+
 ```
    Claude (MCP host)
         │  stdio (MCP)
@@ -52,6 +56,8 @@ It works two ways: **locally** through Claude Desktop (files land on your comput
   scoped to your destination. The kernel refuses any escape, even via a symlink planted mid-download.
 - **OAuth 2.0 only** — loopback callback bound to `127.0.0.1`, CSRF `state` compared in constant time,
   token sent in the POST body (never the URL), stored `0600`, never printed. No password flow.
+- **Optional limits** — run the server read-only, confine it to one pCloud folder, or both; see
+  [Limiting access](#limiting-access).
 - **Destructive operations are flagged** — `delete_file` / `delete_folder` carry the MCP
   `DestructiveHint` so your host can warn you before a recursive delete. pCloud routes deletes
   to its time-limited Trash (plan-dependent recovery window) rather than erasing immediately —
@@ -154,6 +160,23 @@ For Claude Desktop (`claude_desktop_config.json`):
 
 That's it — `serve` reads the saved credentials and speaks MCP over stdio.
 
+## Limiting access
+
+pCloud's token opens the whole account. Two optional limits narrow what this server does with it, in
+both local and remote mode:
+
+| Flag | Environment variable | Effect |
+|---|---|---|
+| `--read-only` | `PCLOUD_MCP_READ_ONLY=true` | Only the 6 read-only tools exist. Nothing can be created, changed, shared, deleted, or written to disk. |
+| `--folder-id ID` | `PCLOUD_MCP_FOLDER_ID=ID` | The server sees one folder and everything below it. Folder id 0 then means that folder, and anything outside is refused. |
+
+To find a folder's id, ask Claude to list the parent folder before you turn the limit on. An
+unreadable value stops the server instead of starting it without the limit.
+
+With a folder limit, `pcloud_delete_link` is hidden, because a link id cannot be traced to a folder;
+revoke links in pCloud itself. `pcloud_account_info` still shows the account's email and quota. Each
+call on a file or folder costs extra pCloud requests to check where it is.
+
 ## Remote access (Claude.ai web / phone)
 
 `serve --http :8080` runs an **authenticated HTTP** server so Claude.ai in a
@@ -216,8 +239,8 @@ go vet ./...
 ```
 
 The code is layered one-directionally — `cmd → mcpserver → {download, pcloud, safepath}`. The tools
-depend on the `pcloud.API` interface, and which of them exist, and with what hints, is decided in
-`internal/mcpserver/registry.go`, with
+depend on the `pcloud.API` interface, so `cmd` can hand them either the plain client or one confined
+by `internal/scope`. Which tools exist, and with what hints, is decided in `mcpserver/registry.go`, with
 `oauth`/`config` wired directly in `cmd` (not imported by `mcpserver`) and `cmd → httpserver`
 wrapping the MCP handler at the network boundary for HTTP mode —
 and the security boundary isolated in `internal/safepath`. `safepath` and `pcloud` know nothing about

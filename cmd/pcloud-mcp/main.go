@@ -6,6 +6,9 @@
 //	pcloud-mcp serve            # run over stdio (local, for Claude Desktop)
 //	pcloud-mcp serve --http :8080   # run over authenticated HTTP (remote)
 //
+// Either serve form can be limited with --read-only and --folder-id ID, or with
+// PCLOUD_MCP_READ_ONLY and PCLOUD_MCP_FOLDER_ID.
+//
 // The OAuth client id and secret are read from the environment for `auth`:
 //
 //	PCLOUD_CLIENT_ID, PCLOUD_CLIENT_SECRET
@@ -20,7 +23,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -74,6 +76,8 @@ Usage:
   pcloud-mcp auth                 One-time OAuth setup (needs PCLOUD_CLIENT_ID / PCLOUD_CLIENT_SECRET)
   pcloud-mcp serve                Run over stdio (local; for Claude Desktop on this machine)
   pcloud-mcp serve --http :8080   Run over authenticated HTTP (remote; needs PCLOUD_MCP_TOKEN)
+      --read-only                 Expose only tools that change nothing (or PCLOUD_MCP_READ_ONLY=true)
+      --folder-id ID              Limit the server to one pCloud folder (or PCLOUD_MCP_FOLDER_ID=ID)
   pcloud-mcp version              Print version (also -v, --version)
   pcloud-mcp help                 Show this help (also -h, --help)
 
@@ -115,10 +119,8 @@ func runAuth() error {
 // runServe loads credentials and serves the MCP tools, over stdio by default or
 // over authenticated HTTP when --http is given.
 func runServe(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	httpAddr := fs.String("http", "", "serve over authenticated HTTP on this address (e.g. :8080); requires PCLOUD_MCP_TOKEN")
-	if err := fs.Parse(args); err != nil {
+	httpAddr, lim, err := parseServeArgs(args, os.Getenv)
+	if err != nil {
 		return err
 	}
 
@@ -131,10 +133,10 @@ func runServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	if *httpAddr != "" {
-		return serveHTTP(ctx, *httpAddr, client, logger)
+	if httpAddr != "" {
+		return serveHTTP(ctx, httpAddr, client, lim, logger)
 	}
-	return serveStdio(ctx, client, logger)
+	return serveStdio(ctx, client, lim, logger)
 }
 
 // loadClient reads stored credentials and builds a pCloud client.
@@ -159,27 +161,36 @@ const serverInstructions = "Tools for a pCloud account. List, organize, delete, 
 	"Deleting moves items to pCloud Trash, recoverable for a limited, plan-dependent " +
 	"period before permanent purge; do not rely on Trash as a backup."
 
-// newMCPServer builds the MCP server with the tool set that opts allows.
-func newMCPServer(client pcloud.API, opts mcpserver.Options, logger *slog.Logger) *mcp.Server {
+// newMCPServer builds the MCP server with the tool set that lim allows. remote
+// leaves out the tools that use the local disk.
+func newMCPServer(client pcloud.API, remote bool, lim limits, logger *slog.Logger) (*mcp.Server, error) {
+	client, opts, err := lim.apply(client, remote)
+	if err != nil {
+		return nil, err
+	}
 	impl := &mcp.Implementation{Name: "pcloud", Title: "pCloud", Version: version}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{
 		Logger:       logger,
-		Instructions: serverInstructions,
+		Instructions: lim.instructions(),
 	})
 	mcpserver.New(client).Register(srv, opts)
-	return srv
+	logger.Info("access limits", "read_only", lim.readOnly, "folder_id", lim.folderID)
+	return srv, nil
 }
 
 // serveStdio runs the full (local) tool set over stdio.
-func serveStdio(ctx context.Context, client pcloud.API, logger *slog.Logger) error {
-	srv := newMCPServer(client, mcpserver.Options{}, logger)
+func serveStdio(ctx context.Context, client pcloud.API, lim limits, logger *slog.Logger) error {
+	srv, err := newMCPServer(client, false, lim, logger)
+	if err != nil {
+		return err
+	}
 	logger.Info("pcloud-mcp serving over stdio", "version", version)
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 
 // serveHTTP runs the remote tool set over bearer-authenticated HTTP. The token
 // comes from PCLOUD_MCP_TOKEN; httpserver.Serve refuses to start without it.
-func serveHTTP(ctx context.Context, addr string, client pcloud.API, logger *slog.Logger) error {
+func serveHTTP(ctx context.Context, addr string, client pcloud.API, lim limits, logger *slog.Logger) error {
 	token := os.Getenv("PCLOUD_MCP_TOKEN")
 	if token == "" {
 		return fmt.Errorf("HTTP mode requires PCLOUD_MCP_TOKEN (a long random secret clients send as a bearer token)")
@@ -189,7 +200,10 @@ func serveHTTP(ctx context.Context, addr string, client pcloud.API, logger *slog
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
 
-	srv := newMCPServer(client, mcpserver.Options{Remote: true}, logger)
+	srv, err := newMCPServer(client, true, lim, logger)
+	if err != nil {
+		return err
+	}
 	return httpserver.Serve(ctx, addr, token, newHTTPHandler(srv), logger)
 }
 

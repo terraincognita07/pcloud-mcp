@@ -213,6 +213,22 @@ func (c *Client) ListFolder(ctx context.Context, folderID int64, recursive bool)
 	return &out.Metadata, nil
 }
 
+// StatFolder returns folderID's own metadata, including its parent, without
+// listing the files in it.
+func (c *Client) StatFolder(ctx context.Context, folderID int64) (*Metadata, error) {
+	params := url.Values{}
+	params.Set("folderid", strconv.FormatInt(folderID, 10))
+	params.Set("nofiles", "1")
+	var out struct {
+		envelope
+		Metadata Metadata `json:"metadata"`
+	}
+	if err := c.call(ctx, "listfolder", params, &out); err != nil {
+		return nil, err
+	}
+	return &out.Metadata, nil
+}
+
 // GetFileLink resolves a direct, time-limited download URL for fileID. forceDl
 // asks pCloud to serve the file as an attachment (application/octet-stream),
 // which avoids the CDN second-guessing the content type.

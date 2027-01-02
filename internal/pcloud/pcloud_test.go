@@ -708,3 +708,21 @@ func TestEnvelopeDecodes(t *testing.T) {
 		t.Errorf("decoded = %+v", out)
 	}
 }
+
+// TestStatFolder checks the lookup that package scope bases access decisions on.
+func TestStatFolder(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		if !strings.HasSuffix(r.URL.Path, "/listfolder") || r.PostForm.Get("folderid") != "5" || r.PostForm.Get("nofiles") != "1" {
+			t.Errorf("unexpected call %s %v", r.URL.Path, r.PostForm)
+		}
+		io.WriteString(w, `{"result":0,"metadata":{"name":"sub","folderid":5,"parentfolderid":3,"isfolder":true}}`)
+	})
+	md, err := c.StatFolder(context.Background(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.FolderID != 5 || md.ParentFolderID != 3 {
+		t.Errorf("metadata = %+v", md)
+	}
+}

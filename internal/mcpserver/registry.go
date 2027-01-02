@@ -11,10 +11,17 @@ type Options struct {
 	// Remote hides the tools that use the local disk. Over HTTP the server runs
 	// on a host, so they would read and write that host's disk, not the user's.
 	Remote bool
+	// ReadOnly exposes only the tools that change nothing, neither in the
+	// account nor on the local disk.
+	ReadOnly bool
+	// Confined hides the tools that cannot be limited to one folder. It does not
+	// enforce the limit; that is the job of a client wrapped by package scope.
+	Confined bool
 }
 
-// effect is what a tool does to the user's data. The hints sent to the host are
-// derived from it.
+// effect is what a tool does to the user's data. It decides both the hints sent
+// to the host and whether the tool is available in read-only mode, so the two
+// cannot disagree.
 type effect int
 
 const (
@@ -30,10 +37,19 @@ type spec struct {
 	name, title, description string
 	effect                   effect
 	localDisk                bool // reads or writes the disk of the server's machine
+	accountWide              bool // acts on ids that cannot be traced to a folder
 }
 
 func (o Options) allows(s spec) bool {
-	return !o.Remote || !s.localDisk
+	switch {
+	case o.Remote && s.localDisk:
+		return false
+	case o.ReadOnly && s.effect != readOnly:
+		return false
+	case o.Confined && s.accountWide:
+		return false
+	}
+	return true
 }
 
 func (s spec) annotations() *mcp.ToolAnnotations {
@@ -227,6 +243,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 		title:       "Revoke public link",
 		description: "Revoke a public link by link_id (returned by pcloud_share_file / pcloud_share_folder) so the URL stops working. This tightens access — the shared file/folder itself is untouched.",
 		effect:      additive,
+		accountWide: true,
 	}, s.DeleteLink)
 
 	add(r, spec{

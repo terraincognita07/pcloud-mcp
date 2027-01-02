@@ -24,6 +24,9 @@ services:
     environment:
       # Required: the bearer token clients must send. Keep it in .env, not here.
       PCLOUD_MCP_TOKEN: ${PCLOUD_MCP_TOKEN:?set PCLOUD_MCP_TOKEN (e.g. openssl rand -hex 32)}
+      # Optional limits, empty = off. Set them in .env; see docs/SELF-HOSTING.md.
+      PCLOUD_MCP_READ_ONLY: ${PCLOUD_MCP_READ_ONLY:-}
+      PCLOUD_MCP_FOLDER_ID: ${PCLOUD_MCP_FOLDER_ID:-}
     volumes:
       # The pCloud OAuth credentials, read-only. Create once via `pcloud-mcp auth`.
       - ./credentials.json:/home/nonroot/.config/pcloud-mcp/credentials.json:ro
