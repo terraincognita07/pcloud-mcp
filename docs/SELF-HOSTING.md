@@ -154,6 +154,10 @@ PCLOUD_MCP_READ_ONLY=true        # only tools that change nothing
 PCLOUD_MCP_FOLDER_ID=123456789   # only this folder and everything below it
 ```
 
+If a tool fails or Claude cannot connect, `docker compose logs --tail 20` names the kind of failure:
+`refused requests (HTTP 401)` means a missing or wrong token, `tool call failed` comes with the tool and
+the reason, such as a pCloud result code.
+
 The startup log shows the limits in force. Reconnect the connector in Claude.ai afterwards so it picks
 up the new tool list. See [Limiting access](../README.md#limiting-access) for details.
 

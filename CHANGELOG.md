@@ -11,7 +11,6 @@ All notable changes to this project are documented here. Format loosely follows
 - `--read-only` (`PCLOUD_MCP_READ_ONLY`) exposes only the 6 tools that change nothing.
 - `--folder-id` (`PCLOUD_MCP_FOLDER_ID`) limits the server to one pCloud folder and everything below it.
 - Every tool now has a human-readable title.
-
 - Failed tool calls and refused requests (HTTP 401) appear in the log, without file names, paths or tokens.
 
 ### Fixed
