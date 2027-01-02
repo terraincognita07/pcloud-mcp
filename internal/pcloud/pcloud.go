@@ -63,7 +63,8 @@ func (r Region) APIHost() string {
 
 // Client talks to one pCloud account in one region.
 type Client struct {
-	http   *http.Client
+	http   *http.Client // for CDN links
+	api    *http.Client // for API calls, which carry the token
 	host   string
 	token  string
 	scheme string // "https" in production; overridable for tests
@@ -104,7 +105,17 @@ func New(token string, region Region, opts ...Option) *Client {
 	for _, opt := range opts {
 		opt(c)
 	}
+	c.api = withoutRedirects(c.http)
 	return c
+}
+
+// withoutRedirects returns a copy of h that hands a redirect back as the answer.
+// A 307 or 308 repeats the request body, and with it a secret, at whatever address
+// the answer names. The API has no reason to redirect, so it counts as a failure.
+func withoutRedirects(h *http.Client) *http.Client {
+	strict := *h
+	strict.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &strict
 }
 
 // String redacts the token so the client is safe to log.
@@ -217,7 +228,7 @@ func (c *Client) do(req *http.Request, method string, out interface{}) error {
 		req.Body = guard.watch(req.Body)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.api.Do(req)
 	if err != nil {
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" { // never reached pCloud
@@ -833,7 +844,7 @@ func ExchangeOAuthCode(ctx context.Context, httpc *http.Client, host, clientID, 
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := httpc.Do(req)
+	resp, err := withoutRedirects(httpc).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("pcloud oauth2_token: %w", err)
 	}
@@ -841,6 +852,9 @@ func ExchangeOAuthCode(ctx context.Context, httpc *http.Client, host, clientID, 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("pcloud oauth2_token: read body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("pcloud oauth2_token: http %d", resp.StatusCode)
 	}
 
 	var out struct {

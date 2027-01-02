@@ -31,7 +31,7 @@ type limits struct {
 // "no limit": a typo must not open the account the operator meant to close.
 func parseServeArgs(args []string, getenv func(string) string) (httpAddr string, lim limits, err error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("http", "", "serve over authenticated HTTP on this address (e.g. :8080); requires PCLOUD_MCP_TOKEN")
+	addr := fs.String("http", "", "serve over authenticated HTTP on this address (e.g. 127.0.0.1:8080); requires PCLOUD_MCP_TOKEN")
 	readOnly := fs.Bool("read-only", false, "expose only tools that change nothing (env "+envReadOnly+")")
 	folderID := fs.String("folder-id", "", "limit the server to this pCloud folder and everything below it (env "+envFolderID+")")
 	localDir := fs.String("local-dir", "", "the only local folder downloads and uploads may use, in local mode (env "+envLocalDir+")")

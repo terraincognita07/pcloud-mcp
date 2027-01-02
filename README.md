@@ -202,7 +202,7 @@ call on a file or folder costs extra pCloud requests to check where it is.
 
 ## Remote access (Claude.ai web / phone)
 
-`serve --http :8080` runs an **authenticated HTTP** server so Claude.ai in a
+`serve --http 127.0.0.1:8080` runs an **authenticated HTTP** server so Claude.ai in a
 browser or on your phone can reach your pCloud from anywhere. It requires a
 bearer token and a reverse proxy for HTTPS, and it **hides the local-filesystem
 tools** (download/upload would write to the server's disk, not yours). Cloud-side
@@ -211,8 +211,11 @@ available.
 
 ```sh
 export PCLOUD_MCP_TOKEN=$(openssl rand -hex 32)
-pcloud-mcp serve --http :8080      # bind behind a TLS reverse proxy
+pcloud-mcp serve --http 127.0.0.1:8080      # the TLS reverse proxy runs on the same machine
 ```
+
+Do not bind to `:8080` outside a container: that opens the port on every network the machine is in, and
+the token would travel unencrypted.
 
 Full deployment (docker-compose + nginx / Caddy / Traefik + connecting Claude.ai)
 is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).

@@ -158,3 +158,10 @@ func TestServerLogsFailedCalls(t *testing.T) {
 		t.Errorf("nothing in the log:\n%s", out.String())
 	}
 }
+
+// TestSessionTimeoutIsSane: a conversation left open overnight must survive.
+func TestSessionTimeoutIsSane(t *testing.T) {
+	if sessionTimeout < 12*time.Hour || sessionTimeout > 7*24*time.Hour {
+		t.Errorf("sessions end after %v", sessionTimeout)
+	}
+}

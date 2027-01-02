@@ -199,17 +199,48 @@ func TestBearerToken(t *testing.T) {
 	}
 }
 
-// TestNewServer_WiresReadHeaderTimeout pins the Slowloris guard: the server must
-// be built with ReadHeaderTimeout set. Removing the field at the construction
-// site would pass every other test, so this asserts the wiring directly.
-func TestNewServer_WiresReadHeaderTimeout(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := newServer("127.0.0.1:0", validToken, okHandler, logger)
-	if srv.ReadHeaderTimeout != ReadHeaderTimeout {
-		t.Errorf("ReadHeaderTimeout = %v; want %v (Slowloris guard)", srv.ReadHeaderTimeout, ReadHeaderTimeout)
+// TestLimitsAreSane: a limit that is far off is as good as none, or breaks honest
+// clients. The ranges leave room for tuning.
+func TestLimitsAreSane(t *testing.T) {
+	srv := newServer("127.0.0.1:0", validToken, okHandler, slog.New(slog.DiscardHandler))
+	for name, l := range map[string]struct{ got, min, max time.Duration }{
+		"headers":          {srv.ReadHeaderTimeout, time.Second, 30 * time.Second},
+		"idle connections": {srv.IdleTimeout, 30 * time.Second, 10 * time.Minute},
+		"refusal log":      {refusalInterval, 30 * time.Second, time.Hour},
+		"shutdown":         {shutdownGrace, time.Second, 9 * time.Second}, // Docker kills after 10
+	} {
+		if l.got < l.min || l.got > l.max {
+			t.Errorf("%s: %v; want between %v and %v", name, l.got, l.min, l.max)
+		}
 	}
-	if srv.ReadHeaderTimeout == 0 {
-		t.Error("ReadHeaderTimeout is zero — the Slowloris hold-open vector is open")
+}
+
+// TestRefusedConnectionIsClosed: without the token nobody may keep a connection,
+// neither by waiting after the answer nor by never finishing the body.
+func TestRefusedConnectionIsClosed(t *testing.T) {
+	ts := httptest.NewServer(BearerAuth(validToken, okHandler, slog.New(slog.DiscardHandler)))
+	t.Cleanup(ts.Close) // after the parallel subtests
+	for name, request := range map[string]string{
+		"idle":             "GET / HTTP/1.1\r\nHost: x\r\n\r\n",
+		"body never ends":  "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc",
+		"chunks never end": "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := io.WriteString(conn, request); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			answer, err := io.ReadAll(conn) // ends when the server closes
+			if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 401 ") {
+				t.Errorf("answer = %q, err = %v; want 401 and a closed connection", answer, err)
+			}
+		})
 	}
 }
 

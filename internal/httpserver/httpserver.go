@@ -34,6 +34,13 @@ import (
 // ReadHeaderTimeout bounds how long a client may take to send request headers.
 const ReadHeaderTimeout = 10 * time.Second
 
+// idleTimeout closes a connection that waits for its next request. It does not
+// touch open event streams: those are requests in progress.
+const idleTimeout = 2 * time.Minute
+
+// refusalInterval is the time between two log lines about refused requests.
+const refusalInterval = time.Minute
+
 // shutdownGrace bounds graceful shutdown after the context is cancelled. It is
 // below the 10 seconds Docker waits before it kills. A variable only for tests.
 var shutdownGrace = 5 * time.Second
@@ -53,7 +60,7 @@ const MinTokenLength = 16
 // internet can cause them, and the log must not become a way to fill the disk.
 func BearerAuth(token string, next http.Handler, logger *slog.Logger) http.Handler {
 	want := sha256.Sum256([]byte(token))
-	refused := &refusalLog{logger: logger, every: time.Minute}
+	refused := &refusalLog{logger: logger, every: refusalInterval}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := bearerToken(r.Header.Get("Authorization"))
 		// Hash both sides to fixed-length digests before the constant-time
@@ -63,6 +70,10 @@ func BearerAuth(token string, next http.Handler, logger *slog.Logger) http.Handl
 		gotSum := sha256.Sum256([]byte(got))
 		if got == "" || subtle.ConstantTimeCompare(gotSum[:], want[:]) != 1 {
 			refused.add(got == "")
+			// Let go of the connection at once. Otherwise anyone could hold many of
+			// them, idle or with a request body that never ends.
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pcloud-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -123,13 +134,14 @@ func bearerToken(header string) string {
 }
 
 // newServer assembles the *http.Server with auth, the Slowloris guard
-// (ReadHeaderTimeout), and error logging wired in. It is split out from Serve so
+// (ReadHeaderTimeout), the idle limit, and error logging wired in. It is split out from Serve so
 // that wiring is unit-testable without binding a socket. logger must be non-nil.
 func newServer(addr, token string, handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           BearerAuth(token, handler, logger),
 		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 }
