@@ -28,6 +28,9 @@ All notable changes to this project are documented here. Format loosely follows
 - When a change was sent but no usable answer came back, the error says that it may still have happened.
 
 ### Changed
+- **Action needed for local use:** downloads and uploads now work only inside one folder, which you name
+  with `--local-dir` or `PCLOUD_MCP_LOCAL_DIR`. Until then these three tools refuse and say how to turn
+  them on. Remote (HTTP) mode is not affected.
 - `serve` refuses unexpected arguments instead of ignoring them and everything after them.
 - The README says that this is a community project, not pCloud's own MCP service.
 - Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on

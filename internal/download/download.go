@@ -50,32 +50,16 @@ type Source interface {
 	Download(ctx context.Context, fileURL string, w io.Writer) (int64, error)
 }
 
-// Downloader writes into base, the directory the user chose. base is cleaned once at construction; every
-// individual write goes through an *os.Root scoped to it, so nothing the API
-// returns can move a write outside this directory.
+// Downloader writes into root, the directory the user chose, so nothing the API
+// returns can move a write outside it.
 type Downloader struct {
 	client Source
-	base   string
+	root   *os.Root
 }
 
-// New returns a Downloader rooted at base.
-func New(client Source, base string) *Downloader {
-	return &Downloader{client: client, base: filepath.Clean(base)}
-}
-
-// openRoot ensures the base directory exists and returns an *os.Root scoped to
-// it. Every subsequent file and directory operation is performed through this
-// root, so the kernel enforces containment regardless of what names the remote
-// listing contains.
-func (d *Downloader) openRoot() (*os.Root, error) {
-	if err := os.MkdirAll(d.base, 0o750); err != nil {
-		return nil, fmt.Errorf("create base %s: %w", d.base, err)
-	}
-	root, err := os.OpenRoot(d.base)
-	if err != nil {
-		return nil, fmt.Errorf("open base %s: %w", d.base, err)
-	}
-	return root, nil
+// New returns a Downloader that writes into root. The caller closes root.
+func New(client Source, root *os.Root) *Downloader {
+	return &Downloader{client: client, root: root}
 }
 
 // File downloads a single file (described by meta) into the base directory,
@@ -84,17 +68,12 @@ func (d *Downloader) File(ctx context.Context, meta *pcloud.Metadata) (Stats, er
 	if _, err := safepath.SafeName(meta.Name); err != nil {
 		return Stats{}, err
 	}
-	root, err := d.openRoot()
-	if err != nil {
-		return Stats{}, err
-	}
-	defer root.Close()
 	// Fail before a long transfer; commit checks again when the bytes are here.
-	if _, err := root.Lstat(meta.Name); err == nil {
+	if _, err := d.root.Lstat(meta.Name); err == nil {
 		return Stats{}, fmt.Errorf("%s: %w", meta.Name, ErrExists)
 	}
 
-	n, err := d.downloadFile(ctx, root, meta, meta.Name)
+	n, err := d.downloadFile(ctx, d.root, meta, meta.Name)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -110,24 +89,19 @@ func (d *Downloader) Folder(ctx context.Context, name string, tree *pcloud.Metad
 	if _, err := safepath.SafeName(name); err != nil {
 		return Stats{}, err
 	}
-	root, err := d.openRoot()
-	if err != nil {
-		return Stats{}, err
-	}
-	defer root.Close()
 
 	// Names and local obstacles are known in advance, so check the whole tree
 	// before the first byte: a refusal then leaves nothing half-downloaded.
-	if err := check(root, tree, name); err != nil {
+	if err := check(d.root, tree, name); err != nil {
 		return Stats{}, err
 	}
 
 	// From here on a failure can still leave files behind; s says how many.
 	var s Stats
-	if err := mkdir(root, name); err != nil {
+	if err := mkdir(d.root, name); err != nil {
 		return s, err
 	}
-	if err := d.walk(ctx, root, tree, name, &s); err != nil {
+	if err := d.walk(ctx, d.root, tree, name, &s); err != nil {
 		return s, err
 	}
 	return s, nil

@@ -15,13 +15,15 @@ import (
 const (
 	envReadOnly = "PCLOUD_MCP_READ_ONLY"
 	envFolderID = "PCLOUD_MCP_FOLDER_ID"
+	envLocalDir = "PCLOUD_MCP_LOCAL_DIR"
 )
 
-// limits is what the operator allows this server to do with the account. The
-// zero value is no limit: every tool, the whole account.
+// limits is what the operator allows this server to do. The zero value is the
+// whole account with every tool, but no access to local files.
 type limits struct {
 	readOnly bool
-	folderID int64 // 0 = the whole account
+	folderID int64  // 0 = the whole account
+	localDir string // "" = no local files
 }
 
 // parseServeArgs reads the serve flags and the limits. An explicit flag wins
@@ -32,6 +34,7 @@ func parseServeArgs(args []string, getenv func(string) string) (httpAddr string,
 	addr := fs.String("http", "", "serve over authenticated HTTP on this address (e.g. :8080); requires PCLOUD_MCP_TOKEN")
 	readOnly := fs.Bool("read-only", false, "expose only tools that change nothing (env "+envReadOnly+")")
 	folderID := fs.String("folder-id", "", "limit the server to this pCloud folder and everything below it (env "+envFolderID+")")
+	localDir := fs.String("local-dir", "", "the only local folder downloads and uploads may use, in local mode (env "+envLocalDir+")")
 	if err := fs.Parse(args); err != nil {
 		return "", limits{}, err
 	}
@@ -48,6 +51,10 @@ func parseServeArgs(args []string, getenv func(string) string) (httpAddr string,
 		if lim.readOnly, err = strconv.ParseBool(v); err != nil {
 			return "", limits{}, fmt.Errorf("%s must be true or false, got %q", envReadOnly, v)
 		}
+	}
+
+	if lim.localDir = *localDir; !set["local-dir"] {
+		lim.localDir = getenv(envLocalDir)
 	}
 
 	source, raw := "--folder-id", *folderID
