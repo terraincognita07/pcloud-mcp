@@ -129,7 +129,13 @@ func TestFile_NeverReplacesLocalFile(t *testing.T) {
 			if !during {
 				put()
 			}
-			d := New(stubSource{"10": func(w io.Writer) { put(); io.WriteString(w, "aaa") }}, base)
+			d := New(stubSource{"10": func(w io.Writer) {
+				if !during {
+					t.Error("transferred a file that could not be saved")
+				}
+				put()
+				io.WriteString(w, "aaa")
+			}}, base)
 			_, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3})
 			if !errors.Is(err, ErrExists) {
 				t.Errorf("err = %v; want ErrExists", err)
@@ -230,6 +236,72 @@ func TestFolder_LocalObstacles(t *testing.T) {
 				return nil
 			})
 		})
+	}
+}
+
+// TestFolder_ChecksEverythingFirst: a problem known from the listing must not
+// surface after part of the tree is already on disk.
+func TestFolder_ChecksEverythingFirst(t *testing.T) {
+	good := pcloud.Metadata{Name: "a.txt", FileID: 10}
+	deep := func(bad pcloud.Metadata) *pcloud.Metadata {
+		return &pcloud.Metadata{Contents: []pcloud.Metadata{good, {Name: "sub", IsFolder: true, Contents: []pcloud.Metadata{good, bad}}}}
+	}
+	trees := map[string]*pcloud.Metadata{
+		"unsafe file name":   deep(pcloud.Metadata{Name: "call 12:30.txt", FileID: 10}),
+		"unsafe folder name": deep(pcloud.Metadata{Name: "..", IsFolder: true}),
+		"taken file name":    deep(pcloud.Metadata{Name: "taken.txt", FileID: 10}),
+	}
+	for name, tree := range trees {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(base, "D", "sub"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "D", "sub", "taken.txt"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			stats, err := New(stubSource{"10": func(io.Writer) { t.Error("transfer started") }}, base).Folder(context.Background(), "D", tree)
+			if err == nil || stats.Files != 0 {
+				t.Errorf("stats = %+v, err = %v; want a refusal before any file", stats, err)
+			}
+			if _, err := os.Stat(filepath.Join(base, "D", "a.txt")); !os.IsNotExist(err) {
+				t.Error("a file landed on disk before the check finished")
+			}
+		})
+	}
+}
+
+// TestFolder_SizeMismatch: the second file arrives complete but shorter than
+// listed. It must not be saved, and the count must cover the first one only.
+func TestFolder_SizeMismatch(t *testing.T) {
+	base := t.TempDir()
+	d := New(stubSource{
+		"10": func(w io.Writer) { io.WriteString(w, "aaa") },
+		"11": func(w io.Writer) { io.WriteString(w, "b") },
+		"12": func(io.Writer) {},
+	}, base)
+	tree := &pcloud.Metadata{Contents: []pcloud.Metadata{
+		{Name: "empty", FileID: 12, Size: 0},
+		{Name: "a", FileID: 10, Size: 3},
+		{Name: "b", FileID: 11, Size: 1000},
+	}}
+	stats, err := d.Folder(context.Background(), "D", tree)
+	if err == nil || stats != (Stats{Files: 2, Bytes: 3}) {
+		t.Errorf("stats = %+v, err = %v; want an error after 2 files / 3 bytes", stats, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(base, "D")); len(entries) != 2 {
+		t.Errorf("on disk: %v; want empty and a", entries)
+	}
+}
+
+// TestFile_LongName: the temp file must fit wherever the final name does. 240
+// bytes is under the usual limit of 255, also as 120 two-byte letters.
+func TestFile_LongName(t *testing.T) {
+	for _, name := range []string{strings.Repeat("a", 240), strings.Repeat("я", 120)} {
+		base := t.TempDir()
+		if _, err := New(stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: name, FileID: 10}); err != nil {
+			t.Errorf("name of %d bytes: %v", len(name), err)
+		}
 	}
 }
 

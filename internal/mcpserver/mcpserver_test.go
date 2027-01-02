@@ -402,6 +402,34 @@ func TestDownloadFile(t *testing.T) {
 	}
 }
 
+// TestDownloadFolder_ReportsPartialResult: when the link for the second file
+// fails, the user must learn what is already on disk.
+func TestDownloadFolder_ReportsPartialResult(t *testing.T) {
+	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch {
+		case r.URL.Path == "/listfolder":
+			io.WriteString(w, `{"result":0,"metadata":{"isfolder":true,"contents":[{"name":"a","fileid":1,"size":3},{"name":"b","fileid":2,"size":3}]}}`)
+		case r.URL.Path == "/getfilelink" && r.PostForm.Get("fileid") == "1":
+			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl"}`)
+		case r.URL.Path == "/dl":
+			io.WriteString(w, "aaa")
+		default:
+			io.WriteString(w, `{"result":2009,"error":"File not found."}`)
+		}
+	})
+	dest := t.TempDir()
+	_, _, err := s.DownloadFolder(context.Background(), nil, DownloadFolderInput{FolderID: 1, Name: "D", Destination: dest})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{"File not found", "1 files (3 bytes)", filepath.Join(dest, "D")} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
 // TestDownloadFolder_RejectsTraversalName is the MCP-layer guard: a folder whose
 // own name is ".." must be refused before any network call, and nothing may be
 // created outside the destination.

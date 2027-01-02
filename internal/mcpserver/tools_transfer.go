@@ -64,11 +64,15 @@ func (s *Server) DownloadFolder(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, DownloadResult{}, err
 	}
 	d := download.New(s.client, in.Destination)
+	path := filepath.Join(in.Destination, in.Name)
 	stats, err := d.Folder(ctx, in.Name, tree)
 	if err != nil {
+		if stats.Files > 0 {
+			err = fmt.Errorf("%w; the folder is incomplete: %d files (%d bytes) were already saved in %s and stay there", err, stats.Files, stats.Bytes, path)
+		}
 		return nil, DownloadResult{}, err
 	}
-	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: filepath.Join(in.Destination, in.Name)}, nil
+	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: path}, nil
 }
 
 // --- upload_file ---
