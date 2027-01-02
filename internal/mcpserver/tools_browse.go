@@ -42,15 +42,7 @@ func (s *Server) ListFolder(ctx context.Context, _ *mcp.CallToolRequest, in List
 		NextOffset: nextOffset,
 	}
 	for _, c := range md.Contents[start:end] {
-		e := Entry{Name: c.Name, IsFolder: c.IsFolder}
-		if c.IsFolder {
-			e.ID = c.FolderID
-		} else {
-			e.ID = c.FileID
-			e.Size = c.Size
-			e.ContentType = c.ContentType
-		}
-		out.Entries = append(out.Entries, e)
+		out.Entries = append(out.Entries, entryOf(c))
 	}
 	return nil, out, nil
 }

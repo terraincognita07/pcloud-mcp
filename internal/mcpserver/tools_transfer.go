@@ -155,7 +155,7 @@ func (s *Server) UploadFromURL(ctx context.Context, _ *mcp.CallToolRequest, in U
 	}
 	out := UploadFromURLOutput{}
 	for _, md := range mds {
-		out.Files = append(out.Files, Entry{Name: md.Name, ID: md.FileID, IsFolder: false, Size: md.Size, ContentType: md.ContentType})
+		out.Files = append(out.Files, entryOf(md))
 	}
 	return nil, out, nil
 }
