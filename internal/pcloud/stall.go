@@ -43,12 +43,16 @@ func (g *stallGuard) stop() {
 	g.cancel(nil)
 }
 
-// explain returns ErrStalled if the guard is what ended the request, else err.
+// explain returns the reason if err comes from the end of the guard's context:
+// ErrStalled, or the context's own error. Any other err is returned as it is.
 func (g *stallGuard) explain(err error) error {
-	if err != nil && errors.Is(context.Cause(g.ctx), ErrStalled) {
+	if err == nil || g.ctx.Err() == nil {
+		return err
+	}
+	if errors.Is(context.Cause(g.ctx), ErrStalled) {
 		return ErrStalled
 	}
-	return err
+	return g.ctx.Err()
 }
 
 // watch returns r with every byte read from it counting as a sign of life.
@@ -64,5 +68,8 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 	if n > 0 {
 		b.guard.timer.Reset(b.guard.limit)
 	}
-	return n, err
+	// net/http returns the cause of a cancelled context from Read. The MCP SDK
+	// cancels with io.EOF when the client hangs up, and that would pass for the
+	// regular end of the data: a cut-off download would count as complete.
+	return n, b.guard.explain(err)
 }

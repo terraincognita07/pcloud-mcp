@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -62,8 +63,8 @@ func New(client Source, root *os.Root) *Downloader {
 	return &Downloader{client: client, root: root}
 }
 
-// File downloads a single file (described by meta) into the base directory,
-// using its literal name as the local filename.
+// File downloads a single file (described by meta, including its size) into the
+// base directory, using its literal name as the local filename.
 func (d *Downloader) File(ctx context.Context, meta *pcloud.Metadata) (Stats, error) {
 	if _, err := safepath.SafeName(meta.Name); err != nil {
 		return Stats{}, err
@@ -107,16 +108,26 @@ func (d *Downloader) Folder(ctx context.Context, name string, tree *pcloud.Metad
 	return s, nil
 }
 
-// check walks the tree without writing and reports the first name that is unsafe
-// or already taken locally.
+// check walks the tree without writing and reports the first name that is unsafe,
+// too long for the file system, listed twice, or already taken locally.
 func check(root *os.Root, node *pcloud.Metadata, rel string) error {
 	if fi, err := root.Lstat(rel); err == nil && !fi.IsDir() {
 		return fmt.Errorf("%s: %w and is not a directory", rel, ErrExists)
 	}
+	seen := make(map[string]bool, len(node.Contents))
 	for i := range node.Contents {
 		child := &node.Contents[i]
 		if _, err := safepath.SafeName(child.Name); err != nil {
 			return fmt.Errorf("download aborted at %q: %w", child.Name, err)
+		}
+		if seen[child.Name] {
+			return fmt.Errorf("download aborted: %q is listed twice in the same folder", child.Name)
+		}
+		seen[child.Name] = true
+		// pCloud allows longer names than most file systems. Only the system knows
+		// its limit, and asking in root works before the target folder exists.
+		if _, err := root.Lstat(child.Name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("download aborted: the name cannot be used here: %w", err)
 		}
 		childRel := filepath.Join(rel, child.Name)
 		if child.IsFolder {
@@ -203,10 +214,9 @@ func (d *Downloader) downloadFile(ctx context.Context, root *os.Root, meta *pclo
 		_ = root.Remove(tmp)
 		return 0, fmt.Errorf("close %s: %w", tmp, closeErr)
 	}
-	// A cut connection is an error already; this catches a complete transfer of
-	// something else, such as a file changed after the listing. Size is 0 when the
-	// caller does not know it.
-	if meta.Size > 0 && n != meta.Size {
+	// This catches a complete transfer of something else, such as a file changed
+	// after the listing, and is a second barrier against a cut-off one.
+	if n != meta.Size {
 		_ = root.Remove(tmp)
 		return 0, fmt.Errorf("%s: received %d bytes, but pCloud lists %d; list the folder again and retry", rel, n, meta.Size)
 	}

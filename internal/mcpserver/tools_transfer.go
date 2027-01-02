@@ -33,12 +33,20 @@ func (s *Server) DownloadFile(ctx context.Context, _ *mcp.CallToolRequest, in Do
 	if in.Destination == "" {
 		return nil, DownloadResult{}, fmt.Errorf("destination directory is required")
 	}
+	// Checked again by the downloader; here it comes before creating folders.
+	if _, err := safepath.SafeName(in.Name); err != nil {
+		return nil, DownloadResult{}, err
+	}
 	root, dir, err := s.local.Root(in.Destination)
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}
 	defer root.Close()
-	stats, err := download.New(s.client, root).File(ctx, &pcloud.Metadata{Name: in.Name, FileID: in.FileID})
+	info, err := s.client.ChecksumFile(ctx, in.FileID)
+	if err != nil {
+		return nil, DownloadResult{}, err
+	}
+	stats, err := download.New(s.client, root).File(ctx, &pcloud.Metadata{Name: in.Name, FileID: in.FileID, Size: info.Metadata.Size})
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}

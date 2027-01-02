@@ -138,8 +138,8 @@ func TestWire_EveryTool(t *testing.T) {
 		{"pcloud_upload_from_url", args{"folder_id": 12, "url": "https://example.com/f.txt"}, files,
 			[]apiCall{{"downloadfile", params{"folderid": "12", "url": "https://example.com/f.txt"}}}, `{"files":[` + fileEntry + `]}`},
 
-		{"pcloud_download_file", args{"file_id": 11, "name": "f.txt", "destination": dest}, link,
-			[]apiCall{{"getfilelink", params{"fileid": "11", "forcedownload": "1"}}},
+		{"pcloud_download_file", args{"file_id": 11, "name": "f.txt", "destination": dest}, `{"result":0,"metadata":{"name":"f.txt","fileid":11,"size":4}}`,
+			[]apiCall{{"checksumfile", params{"fileid": "11"}}, {"getfilelink", params{"fileid": "11", "forcedownload": "1"}}},
 			`{"files":1,"bytes":4,"path":"` + filepath.ToSlash(filepath.Join(dest, "f.txt")) + `"}`},
 		{"pcloud_download_folder", args{"folder_id": 12, "name": "D", "destination": dest}, tree,
 			[]apiCall{

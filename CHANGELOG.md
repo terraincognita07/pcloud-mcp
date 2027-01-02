@@ -57,9 +57,11 @@ Version 0.6.0 was never published; its changes are part of this one.
   used to be dropped, which created a link without any limit.
 - Downloads no longer replace local files: if the name is taken, the download fails and the file stays as
   it was. The name of a downloaded folder gets the same containment as the names inside it.
-- A folder download checks all names and local files before it writes anything. If it still fails partway,
+- A folder download checks all names, their length and local files before it writes anything. If it still fails partway,
   the error says how many files were already saved.
-- A downloaded file whose size differs from the folder listing is rejected.
+- A download that is cut off because the MCP client closes no longer leaves the incomplete file under its
+  final name.
+- A downloaded file whose size differs from what pCloud reports is rejected.
 - Files with names close to the file system's length limit can be downloaded.
 - An answer from pCloud without a result code, or without the promised file, folder or link, is an error.
   Before, an empty answer to a delete was reported as "deleted".
