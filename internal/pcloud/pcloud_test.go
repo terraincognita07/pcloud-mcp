@@ -803,7 +803,7 @@ func TestEnvelopeDecodes(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Result != 0 || out.Metadata.FileID != 3 {
+	if out.Result == nil || *out.Result != 0 || out.Metadata.FileID != 3 {
 		t.Errorf("decoded = %+v", out)
 	}
 }

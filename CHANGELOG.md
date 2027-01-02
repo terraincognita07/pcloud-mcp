@@ -13,6 +13,9 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
   file that was there. Folders get the same check.
+- An answer from pCloud without a result code, or without the promised file, folder or link, is an error.
+  Before, an empty answer to a delete was reported as "deleted".
+- When a change was sent but no usable answer came back, the error says that it may still have happened.
 
 ### Changed
 - `serve` refuses unexpected arguments instead of ignoring them and everything after them.
