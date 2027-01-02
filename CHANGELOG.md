@@ -21,6 +21,9 @@ Version 0.6.0 was never published; its changes are part of this one.
 - The README says that this is a community project, not pCloud's own MCP service.
 - Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on
   a `pcloud.API` interface. Tool names are unchanged.
+- `pcloud_upload_from_url` no longer replaces a file with the same name. pCloud now fetches into a new
+  folder `.pcloud-mcp-…` inside the destination, and the file moves out under a free name. If a step fails,
+  the error says whether the file is still there.
 - **Copies and uploads no longer overwrite.** pCloud replaces a same-named file by default.
   `pcloud_copy_file` / `pcloud_copy_folder` now send `noover` and fail on a conflict;
   `pcloud_save_text` / `pcloud_upload_file` now send `renameifexists`, so the new file is stored as

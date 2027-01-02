@@ -473,23 +473,6 @@ func TestShareFolder(t *testing.T) {
 	}
 }
 
-func TestUploadFromURL(t *testing.T) {
-	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		if !strings.HasSuffix(r.URL.Path, "/downloadfile") || r.PostForm.Get("url") != "https://x/y.jpg" {
-			t.Errorf("endpoint/param wrong: %s %v", r.URL.Path, r.PostForm)
-		}
-		io.WriteString(w, `{"result":0,"metadata":[{"name":"y.jpg","fileid":12,"size":9}]}`)
-	})
-	_, out, err := s.UploadFromURL(context.Background(), nil, UploadFromURLInput{URL: "https://x/y.jpg", FolderID: 3})
-	if err != nil {
-		t.Fatalf("UploadFromURL: %v", err)
-	}
-	if len(out.Files) != 1 || out.Files[0].ID != 12 {
-		t.Errorf("files = %+v", out.Files)
-	}
-}
-
 func TestUploadFromURL_RequiresURL(t *testing.T) {
 	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("must not call API without a url")

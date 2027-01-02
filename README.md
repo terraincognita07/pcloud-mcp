@@ -235,7 +235,7 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 | `pcloud_move_folder` | additive | Rename and/or move a folder (fails if the name is taken). |
 | `pcloud_copy_file` | additive | Copy a file into another folder (original left in place; fails rather than overwrite). |
 | `pcloud_copy_folder` | additive | Copy a folder and its contents into another folder (original left in place; fails rather than overwrite). |
-| `pcloud_upload_from_url` | additive | Have pCloud fetch a remote URL straight into a folder (works in HTTP mode). |
+| `pcloud_upload_from_url` | additive | Have pCloud fetch a remote URL straight into a folder (works in HTTP mode; a name conflict is stored as `name (2).ext`, never overwritten). |
 | `pcloud_share_file` | additive | Create a public share link to a file (optional expiry/password/max-downloads; returns link_id). |
 | `pcloud_share_folder` | additive | Create a public share link to a whole folder (same options as share_file). |
 | `pcloud_save_text` | additive | Write text straight into a new pCloud file — no local file needed (a name conflict is stored as `name (2).ext`). |

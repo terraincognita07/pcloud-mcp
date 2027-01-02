@@ -23,6 +23,7 @@ package pcloud
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -354,14 +357,14 @@ func (c *Client) GetThumbLink(ctx context.Context, fileID int64, size string) (s
 // path must begin with "/" so it cannot smuggle userinfo or a new authority.
 // As a final gate the assembled URL is reparsed and its host must equal the
 // input host with no userinfo present.
-func buildDownloadURL(host, path string) (string, error) {
+func buildDownloadURL(host, urlPath string) (string, error) {
 	if strings.ContainsAny(host, "/@?#: \t") {
 		return "", fmt.Errorf("suspicious host %q", host)
 	}
-	if !strings.HasPrefix(path, "/") {
-		return "", fmt.Errorf("path does not start with '/': %q", path)
+	if !strings.HasPrefix(urlPath, "/") {
+		return "", fmt.Errorf("path does not start with '/': %q", urlPath)
 	}
-	raw := "https://" + host + path
+	raw := "https://" + host + urlPath
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", fmt.Errorf("unparseable download URL: %w", err)
@@ -704,26 +707,80 @@ func (c *Client) GetFolderPubLink(ctx context.Context, folderID int64, opts Link
 	return c.callPubLink(ctx, "getfolderpublink", params)
 }
 
-// UploadFromURL tells pCloud to fetch remoteURL directly into folderID — the
-// bytes go straight from the source to pCloud, never through this server — and
-// returns the resulting file metadata.
+// UploadFromURL tells pCloud to fetch remoteURL into folderID — the bytes go
+// straight from the source to pCloud, never through this server — and returns the
+// resulting file metadata.
+//
+// pCloud picks the file name and replaces a file that has it already, without an
+// option to refuse. So the fetch goes into a new folder inside folderID, and the
+// file moves out of it under a free name: "name (2).ext" if need be, as pCloud
+// itself does for uploads.
 func (c *Client) UploadFromURL(ctx context.Context, remoteURL string, folderID int64) ([]Metadata, error) {
+	incoming, err := c.CreateFolder(ctx, folderID, ".pcloud-mcp-"+rand.Text()[:8])
+	if err != nil {
+		return nil, err
+	}
 	params := url.Values{}
 	params.Set("url", remoteURL)
-	params.Set("folderid", strconv.FormatInt(folderID, 10))
+	params.Set("folderid", strconv.FormatInt(incoming.FolderID, 10))
 	var out struct {
 		Metadata []Metadata `json:"metadata"`
 	}
 	// pCloud's remote-fetch-into-account endpoint is literally named "downloadfile"
 	// (it downloads remoteURL into *their* storage); despite the name it is not a
 	// download for us — this is the upload-from-URL path.
-	if err := c.call(ctx, "downloadfile", params, &out); err != nil {
+	err = c.call(ctx, "downloadfile", params, &out)
+	if err == nil && len(out.Metadata) == 0 {
+		err = noAnswer("downloadfile", errNoMetadata)
+	}
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return nil, fmt.Errorf("%w; the file would be in the folder %q", err, incoming.Name)
+	}
+	if err != nil {
+		c.deleteEmptyFolder(ctx, incoming.FolderID)
 		return nil, err
 	}
-	if len(out.Metadata) == 0 {
-		return nil, noAnswer("downloadfile", errNoMetadata)
+
+	files := make([]Metadata, 0, len(out.Metadata))
+	for _, f := range out.Metadata {
+		moved, err := c.moveToFreeName(ctx, f, folderID)
+		if err != nil {
+			return nil, fmt.Errorf("the file was fetched, but is still in the folder %q: %w", incoming.Name, err)
+		}
+		files = append(files, *moved)
 	}
-	return out.Metadata, nil
+	c.deleteEmptyFolder(ctx, incoming.FolderID)
+	return files, nil
+}
+
+// moveToFreeName moves f into folderID, numbering its name if it is taken.
+func (c *Client) moveToFreeName(ctx context.Context, f Metadata, folderID int64) (*Metadata, error) {
+	dir, err := c.ListFolder(ctx, folderID, false)
+	if err != nil {
+		return nil, err
+	}
+	taken := func(name string) bool {
+		return slices.ContainsFunc(dir.Contents, func(m Metadata) bool { return strings.EqualFold(m.Name, name) })
+	}
+	name := f.Name
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	if stem == "" { // a name like .profile is all stem
+		stem, ext = ext, ""
+	}
+	for n := 2; taken(name); n++ {
+		name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	}
+	return c.RenameFile(ctx, f.FileID, &folderID, name)
+}
+
+// deleteEmptyFolder tidies up after UploadFromURL. pCloud refuses it for a folder
+// that still holds something, so it cannot lose a file. A failure leaves an empty
+// folder behind, which is not worth failing the call for.
+func (c *Client) deleteEmptyFolder(ctx context.Context, folderID int64) {
+	params := url.Values{}
+	params.Set("folderid", strconv.FormatInt(folderID, 10))
+	_ = c.call(ctx, "deletefolder", params, nil)
 }
 
 // GetStreamLink resolves a time-limited streaming URL for a media file: audio

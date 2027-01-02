@@ -136,7 +136,14 @@ func TestWire_EveryTool(t *testing.T) {
 		{"pcloud_upload_file", args{"folder_id": 12, "local_path": local, "name": "other.txt"}, files,
 			[]apiCall{{"uploadfile", params{"folderid": "12", "file": "other.txt|data", "nopartial": "1", "renameifexists": "1"}}}, upload},
 		{"pcloud_upload_from_url", args{"folder_id": 12, "url": "https://example.com/f.txt"}, files,
-			[]apiCall{{"downloadfile", params{"folderid": "12", "url": "https://example.com/f.txt"}}}, `{"files":[` + fileEntry + `]}`},
+			[]apiCall{
+				{"createfolder", params{"folderid": "12", "name": "<incoming>"}},
+				{"downloadfile", params{"folderid": "82", "url": "https://example.com/f.txt"}},
+				{"listfolder", params{"folderid": "12"}},
+				{"listfolder", params{"folderid": "12"}},
+				{"renamefile", params{"fileid": "81", "tofolderid": "12", "toname": "f (2).txt"}},
+				{"deletefolder", params{"folderid": "82"}},
+			}, `{"files":[` + fileEntry + `]}`},
 
 		{"pcloud_download_file", args{"file_id": 11, "name": "f.txt", "destination": dest}, `{"result":0,"metadata":{"name":"f.txt","fileid":11,"size":4}}`,
 			[]apiCall{{"checksumfile", params{"fileid": "11"}}, {"getfilelink", params{"fileid": "11", "forcedownload": "1"}}},
@@ -161,14 +168,20 @@ func TestWire_EveryTool(t *testing.T) {
 					return
 				}
 				c := recordCall(t, r)
+				if strings.HasPrefix(c.params["name"], ".pcloud-mcp-") { // random
+					c.params["name"] = "<incoming>"
+				}
 				mu.Lock()
 				got = append(got, c)
 				mu.Unlock()
-				if c.endpoint == "getfilelink" {
-					io.WriteString(w, link)
-					return
+				reply := tc.reply
+				switch {
+				case c.endpoint == "getfilelink":
+					reply = link
+				case tc.tool == "pcloud_upload_from_url": // several steps, each with its own answer
+					reply = map[string]string{"createfolder": folder, "downloadfile": files, "listfolder": tree, "renamefile": file, "deletefolder": ok}[c.endpoint]
 				}
-				io.WriteString(w, tc.reply)
+				io.WriteString(w, reply)
 			})
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 			if err != nil {
