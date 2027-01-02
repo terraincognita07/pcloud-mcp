@@ -3,8 +3,10 @@
 /pcloud-mcp.exe
 *.exe
 
-# Local OAuth credentials — must never be committed
+# Local secrets — must never be committed
 credentials.json
+.env
+.env.*
 
 # Scratch / debug artifacts
 *.tmp

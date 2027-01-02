@@ -59,10 +59,21 @@ This writes `credentials.json` under your user config dir
 (`~/.config/pcloud-mcp/` on Linux). Copy that file next to `docker-compose.yml`
 on the server.
 
+The container runs as user id 65532 and can read the file only if that user owns
+it. Hand it over, readable by nobody else:
+
+```sh
+sudo chown 65532:65532 credentials.json
+sudo chmod 400 credentials.json
+```
+
+Without this step the log says `permission denied`. Do not solve it with
+`chmod 644`: the file opens your whole pCloud to every user of the machine.
+
 ## Step 2 — Set the token and start
 
 ```sh
-echo "PCLOUD_MCP_TOKEN=$(openssl rand -hex 32)" > .env
+(umask 077; echo "PCLOUD_MCP_TOKEN=$(openssl rand -hex 32)" > .env)   # readable only by you
 docker compose up -d
 docker compose logs -f       # expect: "serving over authenticated HTTP"
 ```
@@ -157,7 +168,28 @@ machine with the file, or put the file at a public URL and use `upload_from_url`
 
 ## Updating
 
+Keep the working image under a second name first, so that you can go back:
+
 ```sh
-docker compose pull   # if using a published PCLOUD_MCP_IMAGE
+docker image tag pcloud-mcp:local pcloud-mcp:previous
+git pull
 docker compose up -d --build
+docker compose logs --tail 20      # expect: "serving over authenticated HTTP"
 ```
+
+Read the [changelog](../CHANGELOG.md) for anything marked "Action needed", then
+reconnect the connector in Claude.ai if tools were added or removed.
+
+### Going back
+
+```sh
+docker image tag pcloud-mcp:previous pcloud-mcp:local
+docker compose up -d --no-build
+```
+
+`credentials.json` and `.env` stay as they are. Going back restores the server,
+not your files: whatever was changed in pCloud meanwhile stays changed.
+
+If you run a published image through `PCLOUD_MCP_IMAGE`, put the new tag or
+digest in `.env` and run `docker compose pull && docker compose up -d --no-build`.
+To go back, restore the previous value and repeat.

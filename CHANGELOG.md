@@ -11,6 +11,8 @@ All notable changes to this project are documented here. Format loosely follows
 - Every tool now has a human-readable title.
 
 ### Fixed
+- Self-hosting guide: how to let the container read `credentials.json` without opening it to everyone, and
+  how to go back to the previous version. `.env` is now ignored by Git and left out of the image build.
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
   file that was there. Folders get the same check.
 - A call to pCloud no longer hangs forever. It is given up after a minute without a single byte (10 minutes
