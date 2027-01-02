@@ -10,6 +10,10 @@ All notable changes to this project are documented here. Format loosely follows
 - `--folder-id` (`PCLOUD_MCP_FOLDER_ID`) limits the server to one pCloud folder and everything below it.
 - Every tool now has a human-readable title.
 
+### Fixed
+- Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
+  file that was there. Folders get the same check.
+
 ### Changed
 - `serve` refuses unexpected arguments instead of ignoring them and everything after them.
 - The README says that this is a community project, not pCloud's own MCP service.

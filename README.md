@@ -208,8 +208,8 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 | `pcloud_download_folder` | additive | Mirror a folder tree locally (traversal-checked). |
 | `pcloud_upload_file` | additive | Upload a local file into a folder (a name conflict is stored as `name (2).ext`, never overwritten). |
 | `pcloud_create_folder` | additive | Create a folder. |
-| `pcloud_move_file` | additive | Rename and/or move a file. |
-| `pcloud_move_folder` | additive | Rename and/or move a folder. |
+| `pcloud_move_file` | additive | Rename and/or move a file (fails rather than replace another file). |
+| `pcloud_move_folder` | additive | Rename and/or move a folder (fails if the name is taken). |
 | `pcloud_copy_file` | additive | Copy a file into another folder (original left in place; fails rather than overwrite). |
 | `pcloud_copy_folder` | additive | Copy a folder and its contents into another folder (original left in place; fails rather than overwrite). |
 | `pcloud_upload_from_url` | additive | Have pCloud fetch a remote URL straight into a folder (works in HTTP mode). |
