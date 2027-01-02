@@ -10,8 +10,7 @@ import (
 // forbiddenAuthTokens are substrings that only show up when a username/password
 // login flow is (re)introduced. This project is OAuth-only by design: the Python
 // original leaked the password in a URL query, and "hardened, OAuth-only" is the
-// whole value proposition (see AI_CONTEXT.md / CLAUDE.md -> "OAuth only — never
-// add a username/password flow"). pCloud's password endpoints are getauth /
+// whole value proposition (see CONTRIBUTING.md). pCloud's password endpoints are getauth /
 // getdigest (with a passworddigest).
 //
 // This guard is deliberately airtight, not clean: a false positive (e.g. a
@@ -83,7 +82,7 @@ func TestOAuthOnly_NoPasswordFlow(t *testing.T) {
 	}
 	for _, f := range findings {
 		t.Errorf("forbidden auth token %s: this project is OAuth-only — never add a "+
-			"username/password flow (AI_CONTEXT.md / CLAUDE.md). If this is a "+
+			"username/password flow (CONTRIBUTING.md). If this is a "+
 			"deliberate non-auth use, narrow forbiddenAuthTokens on purpose.", f)
 	}
 }

@@ -458,9 +458,8 @@ func (c *Client) UploadFile(ctx context.Context, folderID int64, filename string
 	return &out.Metadata[0], nil
 }
 
-// CreateFolder creates name inside parentID and returns the new folder. pCloud's
-// createfolder is idempotent-ish; use CreateFolderIfNotExists semantics by
-// catching the "already exists" result at the call site if needed.
+// CreateFolder creates name inside parentID and returns the new folder. It fails
+// if the folder already exists.
 func (c *Client) CreateFolder(ctx context.Context, parentID int64, name string) (*Metadata, error) {
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(parentID, 10))
@@ -666,7 +665,6 @@ func (c *Client) DeletePubLink(ctx context.Context, linkID int64) error {
 type LinkOptions struct {
 	Expire       string // datetime "YYYY-MM-DD HH:MM:SS"; empty = never expires
 	MaxDownloads int64
-	MaxTraffic   int64
 	Password     string
 }
 
@@ -677,20 +675,16 @@ func (o LinkOptions) apply(p url.Values) {
 	if o.MaxDownloads > 0 {
 		p.Set("maxdownloads", strconv.FormatInt(o.MaxDownloads, 10))
 	}
-	if o.MaxTraffic > 0 {
-		p.Set("maxtraffic", strconv.FormatInt(o.MaxTraffic, 10))
-	}
 	if o.Password != "" {
 		p.Set("linkpassword", o.Password)
 	}
 }
 
 // PubLinkResult is the outcome of creating a public link: the URL plus the
-// linkid (for later revoke/modify) and code.
+// linkid that revokes it later.
 type PubLinkResult struct {
 	Link   string `json:"link"`
 	LinkID int64  `json:"linkid"`
-	Code   string `json:"code"`
 }
 
 // GetFilePubLink creates a public share link for fileID. Sharing is an

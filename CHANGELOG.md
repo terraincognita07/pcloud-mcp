@@ -13,6 +13,7 @@ All notable changes to this project are documented here. Format loosely follows
 - Failed tool calls and refused requests (HTTP 401) appear in the log, without file names, paths or tokens.
 
 ### Fixed
+- An empty file is listed with size 0. Before, its size was missing.
 - Stopping the remote server while a client is connected ends with exit code 0 instead of an error.
 - Sessions that a client has abandoned are dropped after 24 hours instead of staying in memory.
 - `pcloud-mcp` without arguments starts the server, as documented, instead of crashing.

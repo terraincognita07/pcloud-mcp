@@ -41,7 +41,7 @@ Once it's connected, you talk to your pCloud in plain language. For example:
 - *"Save this summary as notes.md in my Journal folder."* — write text Claude generated straight into a file, no local copy needed.
 - *"Make a new folder 2026, move last year's files into it, rename the old one to Archive."* — organize without the web UI.
 - *"Give me a link to share invoice.pdf."* — get a public download link (works from your phone too).
-- *"Delete the temp folder."* — remove files/folders (your host asks you to confirm — these are flagged destructive).
+- *"Delete the temp folder."* — remove files/folders (flagged destructive, so that your host can ask you first; whether it asks is up to the host and your settings).
 
 It works two ways: **locally** through Claude Desktop (files land on your computer), or as a **remote server** so Claude.ai on the web or your phone can reach your pCloud from anywhere — see [Remote access](#remote-access-claudeai-web--phone).
 
@@ -105,6 +105,9 @@ git clone https://github.com/terraincognita07/pcloud-mcp.git
 cd pcloud-mcp
 go build -o pcloud-mcp ./cmd/pcloud-mcp
 ```
+
+The binary lands in the current directory, so run it as `./pcloud-mcp` or move it to a folder in your
+`PATH`. MCP hosts usually need its absolute path in `command`.
 
 Or run the container (non-root, distroless):
 
