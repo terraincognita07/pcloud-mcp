@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,6 +27,9 @@ func TestParseServeArgs(t *testing.T) {
 		{name: "empty env is unset", env: map[string]string{envReadOnly: "", envFolderID: ""}},
 		{name: "flag wins over env", args: []string{"--read-only=false", "--folder-id=7"},
 			env: map[string]string{envReadOnly: "true", envFolderID: "42"}, want: limits{folderID: 7}},
+
+		{name: "local dir flag", args: []string{"--local-dir", "/a b"}, env: map[string]string{envLocalDir: "/c"}, want: limits{localDir: "/a b"}},
+		{name: "local dir env", env: map[string]string{envLocalDir: "/c"}, want: limits{localDir: "/c"}},
 
 		// A limit that cannot be understood must stop the server.
 		{name: "bad env bool", env: map[string]string{envReadOnly: "yes please"}, wantErr: true},
@@ -74,5 +79,23 @@ func TestLimitsInstructions(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions lack %q: %q", want, got)
 		}
+	}
+}
+
+// TestLocalDirMustBeUsable: a wrong folder stops the local server at start. Over
+// HTTP no tool uses the disk, so the setting has no effect there.
+func TestLocalDirMustBeUsable(t *testing.T) {
+	client := pcloud.New("tok", pcloud.RegionUS)
+	log := slog.New(slog.DiscardHandler)
+	for _, dir := range []string{"relative", filepath.Join(t.TempDir(), "missing")} {
+		if _, err := newMCPServer(client, false, limits{localDir: dir}, log); err == nil {
+			t.Errorf("local server started with folder %q", dir)
+		}
+		if _, err := newMCPServer(client, true, limits{localDir: dir}, log); err != nil {
+			t.Errorf("remote server: %v", err)
+		}
+	}
+	if _, err := newMCPServer(client, false, limits{localDir: t.TempDir()}, log); err != nil {
+		t.Errorf("valid folder: %v", err)
 	}
 }

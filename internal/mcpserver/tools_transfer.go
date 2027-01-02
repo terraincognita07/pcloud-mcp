@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,7 +18,7 @@ import (
 type DownloadFileInput struct {
 	FileID      int64  `json:"file_id" jsonschema:"pCloud file id to download (from pcloud_list_folder)"`
 	Name        string `json:"name" jsonschema:"the file's name (from pcloud_list_folder); used as the local filename"`
-	Destination string `json:"destination" jsonschema:"absolute local directory to save the file into"`
+	Destination string `json:"destination" jsonschema:"local directory to save the file into: absolute, or relative to the allowed local folder"`
 }
 
 // DownloadResult summarises a completed download.
@@ -34,20 +33,23 @@ func (s *Server) DownloadFile(ctx context.Context, _ *mcp.CallToolRequest, in Do
 	if in.Destination == "" {
 		return nil, DownloadResult{}, fmt.Errorf("destination directory is required")
 	}
-	d := download.New(s.client, in.Destination)
-	stats, err := d.File(ctx, &pcloud.Metadata{Name: in.Name, FileID: in.FileID})
+	root, dir, err := s.local.Root(in.Destination)
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}
-	// safepath already validated Name; rebuilding the path here is display-only.
-	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: filepath.Join(in.Destination, in.Name)}, nil
+	defer root.Close()
+	stats, err := download.New(s.client, root).File(ctx, &pcloud.Metadata{Name: in.Name, FileID: in.FileID})
+	if err != nil {
+		return nil, DownloadResult{}, err
+	}
+	return nil, DownloadResult{Files: stats.Files, Bytes: stats.Bytes, Path: filepath.Join(dir, in.Name)}, nil
 }
 
 // DownloadFolderInput selects a folder tree and a local destination directory.
 type DownloadFolderInput struct {
 	FolderID    int64  `json:"folder_id" jsonschema:"pCloud folder id to download (from pcloud_list_folder)"`
 	Name        string `json:"name" jsonschema:"the folder's name (from pcloud_list_folder); the tree is mirrored under destination/<name>"`
-	Destination string `json:"destination" jsonschema:"absolute local directory to mirror the folder into"`
+	Destination string `json:"destination" jsonschema:"local directory to mirror the folder into: absolute, or relative to the allowed local folder"`
 }
 
 // DownloadFolder mirrors a folder tree into a local directory.
@@ -59,13 +61,18 @@ func (s *Server) DownloadFolder(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if _, err := safepath.SafeName(in.Name); err != nil {
 		return nil, DownloadResult{}, err
 	}
+	root, dir, err := s.local.Root(in.Destination)
+	if err != nil {
+		return nil, DownloadResult{}, err
+	}
+	defer root.Close()
+
 	tree, err := s.client.ListFolder(ctx, in.FolderID, true)
 	if err != nil {
 		return nil, DownloadResult{}, err
 	}
-	d := download.New(s.client, in.Destination)
-	path := filepath.Join(in.Destination, in.Name)
-	stats, err := d.Folder(ctx, in.Name, tree)
+	path := filepath.Join(dir, in.Name)
+	stats, err := download.New(s.client, root).Folder(ctx, in.Name, tree)
 	if err != nil {
 		if stats.Files > 0 {
 			err = fmt.Errorf("%w; the folder is incomplete: %d files (%d bytes) were already saved in %s and stay there", err, stats.Files, stats.Bytes, path)
@@ -79,7 +86,7 @@ func (s *Server) DownloadFolder(ctx context.Context, _ *mcp.CallToolRequest, in 
 
 // UploadFileInput selects a local file and a pCloud destination.
 type UploadFileInput struct {
-	LocalPath string `json:"local_path" jsonschema:"absolute path to the local file to upload"`
+	LocalPath string `json:"local_path" jsonschema:"local file to upload: absolute path, or relative to the allowed local folder"`
 	FolderID  int64  `json:"folder_id" jsonschema:"destination pCloud folder id; use 0 for the account root"`
 	Name      string `json:"name,omitempty" jsonschema:"optional name to store the file as; defaults to the local file name"`
 }
@@ -107,7 +114,7 @@ func (s *Server) UploadFile(ctx context.Context, _ *mcp.CallToolRequest, in Uplo
 		// component rule as save_text.
 		return nil, UploadResult{}, err
 	}
-	f, err := os.Open(in.LocalPath)
+	f, err := s.local.Open(in.LocalPath)
 	if err != nil {
 		return nil, UploadResult{}, fmt.Errorf("open local file: %w", err)
 	}

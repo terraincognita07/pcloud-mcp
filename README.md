@@ -26,9 +26,9 @@ local filesystem access stays safely within the bounds you set.
    pcloud-mcp ──OAuth token (POST body, never URL)──→ pCloud API (HTTPS)
         │
         │  every remote name → internal/safepath   (validate, fail closed)
-        │  every local write → os.Root              (kernel-enforced containment)
+        │  every local file  → os.Root              (kernel-enforced containment)
         ▼
-   your local disk — writes cannot escape the chosen directory
+   your local disk — only the one folder you allowed
 ```
 
 ## What you can do
@@ -36,7 +36,7 @@ local filesystem access stays safely within the bounds you set.
 Once it's connected, you talk to your pCloud in plain language. For example:
 
 - *"What's in my pCloud root? Open the Photos folder."* — browse and search your files.
-- *"Download the Invoices folder to ~/Documents."* — pull a file or a whole tree to your machine (local mode).
+- *"Download the Invoices folder."* — pull a file or a whole tree into the folder you allowed (local mode).
 - *"Upload report.pdf to my Work folder."* — push a local file up (local mode).
 - *"Save this summary as notes.md in my Journal folder."* — write text Claude generated straight into a file, no local copy needed.
 - *"Make a new folder 2026, move last year's files into it, rename the old one to Archive."* — organize without the web UI.
@@ -152,13 +152,21 @@ For Claude Desktop (`claude_desktop_config.json`):
   "mcpServers": {
     "pcloud": {
       "command": "pcloud-mcp",
-      "args": ["serve"]
+      "args": ["serve", "--local-dir", "/Users/you/pcloud-files"]
     }
   }
 }
 ```
 
-That's it — `serve` reads the saved credentials and speaks MCP over stdio.
+On Windows write the folder as `"C:\\Users\\you\\pcloud-files"`. That's it — `serve` reads the saved
+credentials and speaks MCP over stdio.
+
+#### Local files
+
+Downloads and uploads can use only the folder given in `--local-dir` (or `PCLOUD_MCP_LOCAL_DIR`) and the
+folders below it. It must exist. Use a separate folder rather than your home directory: Claude chooses
+the paths, and text in a file it reads could steer that choice. Without the setting, every other tool
+works, and the three local ones answer with how to turn them on.
 
 ## Limiting access
 
@@ -238,7 +246,7 @@ go test ./...        # all tests, incl. a real in-memory MCP integration test
 go vet ./...
 ```
 
-The code is layered one-directionally — `cmd → mcpserver → {download, pcloud, safepath}`. The tools
+The code is layered one-directionally — `cmd → mcpserver → {download, localdir, pcloud, safepath}`. The tools
 depend on the `pcloud.API` interface, so `cmd` can hand them either the plain client or one confined
 by `internal/scope`. Which tools exist, and with what hints, is decided in `mcpserver/registry.go`, with
 `oauth`/`config` wired directly in `cmd` (not imported by `mcpserver`) and `cmd → httpserver`

@@ -14,17 +14,20 @@
 package mcpserver
 
 import (
+	"github.com/terraincognita07/pcloud-mcp/internal/localdir"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
 )
 
 // Server holds the dependencies shared by every tool handler.
 type Server struct {
 	client pcloud.API
+	local  *localdir.Dir
 }
 
-// New returns a Server backed by client.
-func New(client pcloud.API) *Server {
-	return &Server{client: client}
+// New returns a Server backed by client. local is the folder the local-disk
+// tools may use; with nil they explain how to allow one.
+func New(client pcloud.API, local *localdir.Dir) *Server {
+	return &Server{client: client, local: local}
 }
 
 // --- shared result shapes ---

@@ -34,6 +34,7 @@ import (
 
 	"github.com/terraincognita07/pcloud-mcp/internal/config"
 	"github.com/terraincognita07/pcloud-mcp/internal/httpserver"
+	"github.com/terraincognita07/pcloud-mcp/internal/localdir"
 	"github.com/terraincognita07/pcloud-mcp/internal/mcpserver"
 	"github.com/terraincognita07/pcloud-mcp/internal/oauth"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
@@ -77,6 +78,7 @@ Usage:
   pcloud-mcp serve                Run over stdio (local; for Claude Desktop on this machine)
   pcloud-mcp serve --http :8080   Run over authenticated HTTP (remote; needs PCLOUD_MCP_TOKEN)
       --read-only                 Expose only tools that change nothing (or PCLOUD_MCP_READ_ONLY=true)
+      --local-dir DIR             The one local folder downloads and uploads may use (or PCLOUD_MCP_LOCAL_DIR=DIR)
       --folder-id ID              Limit the server to one pCloud folder (or PCLOUD_MCP_FOLDER_ID=ID)
   pcloud-mcp version              Print version (also -v, --version)
   pcloud-mcp help                 Show this help (also -h, --help)
@@ -168,13 +170,19 @@ func newMCPServer(client pcloud.API, remote bool, lim limits, logger *slog.Logge
 	if err != nil {
 		return nil, err
 	}
+	var local *localdir.Dir
+	if lim.localDir != "" && !remote {
+		if local, err = localdir.New(lim.localDir); err != nil {
+			return nil, err
+		}
+	}
 	impl := &mcp.Implementation{Name: "pcloud", Title: "pCloud", Version: version}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{
 		Logger:       logger,
 		Instructions: lim.instructions(),
 	})
-	mcpserver.New(client).Register(srv, opts)
-	logger.Info("access limits", "read_only", lim.readOnly, "folder_id", lim.folderID)
+	mcpserver.New(client, local).Register(srv, opts)
+	logger.Info("access limits", "read_only", lim.readOnly, "folder_id", lim.folderID, "local_dir", lim.localDir)
 	return srv, nil
 }
 

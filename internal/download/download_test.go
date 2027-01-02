@@ -34,6 +34,17 @@ func (t redirectTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return t.rt.RoundTrip(r)
 }
 
+// newIn returns a Downloader that writes into the directory base.
+func newIn(t *testing.T, src Source, base string) *Downloader {
+	t.Helper()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return New(src, root)
+}
+
 func testClient(t *testing.T, srv *httptest.Server) *pcloud.Client {
 	t.Helper()
 	u, err := url.Parse(srv.URL)
@@ -78,7 +89,7 @@ func TestFile_PartialDownloadCleanedUp(t *testing.T) {
 	defer srv.Close()
 
 	base := t.TempDir()
-	d := New(testClient(t, srv), base)
+	d := newIn(t, testClient(t, srv), base)
 
 	_, err := d.File(context.Background(), &pcloud.Metadata{Name: "broken.bin", FileID: 1, Size: 100})
 	if err == nil {
@@ -129,7 +140,7 @@ func TestFile_NeverReplacesLocalFile(t *testing.T) {
 			if !during {
 				put()
 			}
-			d := New(stubSource{"10": func(w io.Writer) {
+			d := newIn(t, stubSource{"10": func(w io.Writer) {
 				if !during {
 					t.Error("transferred a file that could not be saved")
 				}
@@ -156,7 +167,7 @@ func TestFile_ConcurrentDownloadsOneWins(t *testing.T) {
 	base := t.TempDir()
 	var ready sync.WaitGroup
 	ready.Add(2)
-	d := New(stubSource{"10": func(w io.Writer) {
+	d := newIn(t, stubSource{"10": func(w io.Writer) {
 		ready.Done()
 		ready.Wait() // both are past the early check
 		io.WriteString(w, "aaa")
@@ -220,7 +231,7 @@ func TestFolder_LocalObstacles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			base, other := t.TempDir(), t.TempDir()
 			tc.prepare(t, base, other)
-			_, err := New(stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).Folder(context.Background(), "D", tree)
+			_, err := newIn(t, stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).Folder(context.Background(), "D", tree)
 			if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, ErrExists)) {
 				t.Errorf("err = %v; want success = %v, else ErrExists", err, tc.ok)
 			}
@@ -260,7 +271,7 @@ func TestFolder_ChecksEverythingFirst(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(base, "D", "sub", "taken.txt"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			stats, err := New(stubSource{"10": func(io.Writer) { t.Error("transfer started") }}, base).Folder(context.Background(), "D", tree)
+			stats, err := newIn(t, stubSource{"10": func(io.Writer) { t.Error("transfer started") }}, base).Folder(context.Background(), "D", tree)
 			if err == nil || stats.Files != 0 {
 				t.Errorf("stats = %+v, err = %v; want a refusal before any file", stats, err)
 			}
@@ -275,7 +286,7 @@ func TestFolder_ChecksEverythingFirst(t *testing.T) {
 // listed. It must not be saved, and the count must cover the first one only.
 func TestFolder_SizeMismatch(t *testing.T) {
 	base := t.TempDir()
-	d := New(stubSource{
+	d := newIn(t, stubSource{
 		"10": func(w io.Writer) { io.WriteString(w, "aaa") },
 		"11": func(w io.Writer) { io.WriteString(w, "b") },
 		"12": func(io.Writer) {},
@@ -299,7 +310,7 @@ func TestFolder_SizeMismatch(t *testing.T) {
 func TestFile_LongName(t *testing.T) {
 	for _, name := range []string{strings.Repeat("a", 240), strings.Repeat("я", 120)} {
 		base := t.TempDir()
-		if _, err := New(stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: name, FileID: 10}); err != nil {
+		if _, err := newIn(t, stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: name, FileID: 10}); err != nil {
 			t.Errorf("name of %d bytes: %v", len(name), err)
 		}
 	}
@@ -333,7 +344,7 @@ func TestFolder_DownloadsTree(t *testing.T) {
 	srv := benignServer(t)
 	defer srv.Close()
 	base := t.TempDir()
-	d := New(testClient(t, srv), base)
+	d := newIn(t, testClient(t, srv), base)
 
 	root := &pcloud.Metadata{
 		Name: "root", IsFolder: true, FolderID: 1,
@@ -373,7 +384,7 @@ func TestFolder_BlocksTraversalEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d := New(testClient(t, srv), base)
+	d := newIn(t, testClient(t, srv), base)
 
 	// The exact attack from the Python reference server: folders named ".."
 	// chained down to a payload file.
@@ -452,7 +463,7 @@ func TestFile_Single(t *testing.T) {
 	srv := benignServer(t)
 	defer srv.Close()
 	base := t.TempDir()
-	d := New(testClient(t, srv), base)
+	d := newIn(t, testClient(t, srv), base)
 
 	stats, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3})
 	if err != nil {
@@ -471,7 +482,7 @@ func TestFile_RejectsUnsafeName(t *testing.T) {
 		t.Errorf("should not hit network for an unsafe name: %s", r.URL.Path)
 	}))
 	defer srv.Close()
-	d := New(testClient(t, srv), t.TempDir())
+	d := newIn(t, testClient(t, srv), t.TempDir())
 	if _, err := d.File(context.Background(), &pcloud.Metadata{Name: "../evil", FileID: 1}); err == nil {
 		t.Error("expected rejection of unsafe single-file name")
 	}

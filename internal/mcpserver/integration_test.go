@@ -32,7 +32,7 @@ func connectWith(t *testing.T, apiHandler http.HandlerFunc, opts Options) *mcp.C
 	client := pcloud.New("tok", pcloud.RegionUS, pcloud.WithHTTPClient(hc))
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "pcloud", Version: "test"}, nil)
-	New(client).Register(srv, opts)
+	New(client, testLocalDir(t)).Register(srv, opts)
 
 	serverT, clientT := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(context.Background(), serverT, nil); err != nil {

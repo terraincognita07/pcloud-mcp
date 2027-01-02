@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/terraincognita07/pcloud-mcp/internal/localdir"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
 )
 
@@ -33,7 +35,47 @@ func newServer(t *testing.T, h http.HandlerFunc) (*Server, *httptest.Server) {
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	hc := &http.Client{Transport: redirectTransport{base: u}}
-	return New(pcloud.New("tok", pcloud.RegionUS, pcloud.WithHTTPClient(hc))), srv
+	return New(pcloud.New("tok", pcloud.RegionUS, pcloud.WithHTTPClient(hc)), testLocalDir(t)), srv
+}
+
+// testLocalDir allows the directory that holds every t.TempDir.
+func testLocalDir(t *testing.T) *localdir.Dir {
+	t.Helper()
+	d, err := localdir.New(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// TestLocalToolsStayInAllowedFolder: each tool that touches the local disk must
+// refuse a path outside the allowed folder, and explain itself when none is set,
+// before it asks pCloud for anything.
+func TestLocalToolsStayInAllowedFolder(t *testing.T) {
+	allowed, outside := t.TempDir(), t.TempDir()
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := localdir.New(allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newServer(t, func(_ http.ResponseWriter, r *http.Request) { t.Errorf("request sent: %s", r.URL.Path) })
+	for want, local := range map[error]*localdir.Dir{localdir.ErrOutside: dir, localdir.ErrOff: nil} {
+		s.local = local
+		_, _, errFile := s.DownloadFile(context.Background(), nil, DownloadFileInput{FileID: 1, Name: "a", Destination: outside})
+		_, _, errFolder := s.DownloadFolder(context.Background(), nil, DownloadFolderInput{FolderID: 1, Name: "a", Destination: outside})
+		_, _, errUpload := s.UploadFile(context.Background(), nil, UploadFileInput{LocalPath: secret})
+		for tool, err := range map[string]error{"download_file": errFile, "download_folder": errFolder, "upload_file": errUpload} {
+			if !errors.Is(err, want) {
+				t.Errorf("%s: err = %v; want %v", tool, err, want)
+			}
+		}
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+		t.Errorf("outside was changed: %v", entries)
+	}
 }
 
 func TestListFolder(t *testing.T) {
