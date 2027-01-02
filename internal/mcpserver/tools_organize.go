@@ -92,7 +92,7 @@ func (s *Server) MoveFile(ctx context.Context, _ *mcp.CallToolRequest, in MoveFi
 		return nil, MoveFileOutput{}, err
 	}
 	return nil, MoveFileOutput{
-		Entry:          Entry{Name: md.Name, ID: md.FileID, IsFolder: false, Size: md.Size, ContentType: md.ContentType},
+		Entry:          entryOf(*md),
 		ReplacedFileID: md.DeletedFileID,
 	}, nil
 }
@@ -114,7 +114,7 @@ func (s *Server) MoveFolder(ctx context.Context, _ *mcp.CallToolRequest, in Move
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	return nil, Entry{Name: md.Name, ID: md.FolderID, IsFolder: true}, nil
+	return nil, entryOf(*md), nil
 }
 
 // --- copy_file / copy_folder ---
@@ -132,7 +132,7 @@ func (s *Server) CopyFile(ctx context.Context, _ *mcp.CallToolRequest, in CopyFi
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	return nil, Entry{Name: md.Name, ID: md.FileID, IsFolder: false, Size: md.Size, ContentType: md.ContentType}, nil
+	return nil, entryOf(*md), nil
 }
 
 // CopyFolderInput selects a folder and its copy destination.
@@ -148,7 +148,7 @@ func (s *Server) CopyFolder(ctx context.Context, _ *mcp.CallToolRequest, in Copy
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	return nil, Entry{Name: md.Name, ID: md.FolderID, IsFolder: true}, nil
+	return nil, entryOf(*md), nil
 }
 
 // --- save_text ---

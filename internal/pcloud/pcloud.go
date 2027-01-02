@@ -266,6 +266,38 @@ func (c *Client) callMetadata(ctx context.Context, method string, params url.Val
 	return out.Metadata, nil
 }
 
+// callLink is call for the methods that answer with the host and path of a
+// temporary CDN link.
+func (c *Client) callLink(ctx context.Context, method string, params url.Values) (string, error) {
+	var out struct {
+		Hosts []string `json:"hosts"`
+		Path  string   `json:"path"`
+	}
+	if err := c.call(ctx, method, params, &out); err != nil {
+		return "", err
+	}
+	if len(out.Hosts) == 0 || out.Path == "" {
+		return "", noAnswer(method, errNoLink)
+	}
+	link, err := buildDownloadURL(out.Hosts[0], out.Path)
+	if err != nil {
+		return "", fmt.Errorf("pcloud %s: %w", method, err)
+	}
+	return link, nil
+}
+
+// callPubLink is call for the methods that create a public link.
+func (c *Client) callPubLink(ctx context.Context, method string, params url.Values) (*PubLinkResult, error) {
+	var out PubLinkResult
+	if err := c.call(ctx, method, params, &out); err != nil {
+		return nil, err
+	}
+	if out.Link == "" {
+		return nil, noAnswer(method, errNoLink)
+	}
+	return &out, nil
+}
+
 // ListFolder returns the metadata for folderID. When recursive is true the whole
 // subtree is populated via nested Contents, which is what download uses to walk a
 // folder in a single round trip.
@@ -296,19 +328,7 @@ func (c *Client) GetFileLink(ctx context.Context, fileID int64, forceDl bool) (s
 	if forceDl {
 		params.Set("forcedownload", "1")
 	}
-	var out struct {
-		envelope
-		Hosts   []string `json:"hosts"`
-		Path    string   `json:"path"`
-		Expires string   `json:"expires"`
-	}
-	if err := c.call(ctx, "getfilelink", params, &out); err != nil {
-		return "", err
-	}
-	if len(out.Hosts) == 0 || out.Path == "" {
-		return "", fmt.Errorf("pcloud getfilelink: empty hosts or path in response")
-	}
-	return buildDownloadURL(out.Hosts[0], out.Path)
+	return c.callLink(ctx, "getfilelink", params)
 }
 
 // GetThumbLink resolves a direct, time-limited URL to a JPEG thumbnail of fileID
@@ -320,18 +340,7 @@ func (c *Client) GetThumbLink(ctx context.Context, fileID int64, size string) (s
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	params.Set("size", size)
-	var out struct {
-		envelope
-		Hosts []string `json:"hosts"`
-		Path  string   `json:"path"`
-	}
-	if err := c.call(ctx, "getthumblink", params, &out); err != nil {
-		return "", err
-	}
-	if len(out.Hosts) == 0 || out.Path == "" {
-		return "", fmt.Errorf("pcloud getthumblink: empty hosts or path in response")
-	}
-	return buildDownloadURL(out.Hosts[0], out.Path)
+	return c.callLink(ctx, "getthumblink", params)
 }
 
 // buildDownloadURL safely assembles a CDN download URL from the host and
@@ -348,18 +357,18 @@ func (c *Client) GetThumbLink(ctx context.Context, fileID int64, size string) (s
 // input host with no userinfo present.
 func buildDownloadURL(host, path string) (string, error) {
 	if strings.ContainsAny(host, "/@?#: \t") {
-		return "", fmt.Errorf("pcloud getfilelink: suspicious host %q", host)
+		return "", fmt.Errorf("suspicious host %q", host)
 	}
 	if !strings.HasPrefix(path, "/") {
-		return "", fmt.Errorf("pcloud getfilelink: path does not start with '/': %q", path)
+		return "", fmt.Errorf("path does not start with '/': %q", path)
 	}
 	raw := "https://" + host + path
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("pcloud getfilelink: unparseable download URL: %w", err)
+		return "", fmt.Errorf("unparseable download URL: %w", err)
 	}
 	if u.Host != host || u.User != nil {
-		return "", fmt.Errorf("pcloud getfilelink: download URL host mismatch (got %q)", u.Host)
+		return "", fmt.Errorf("download URL host mismatch (got %q)", u.Host)
 	}
 	return raw, nil
 }
@@ -438,7 +447,6 @@ func (c *Client) UploadFile(ctx context.Context, folderID int64, filename string
 	}
 
 	var out struct {
-		envelope
 		Metadata []Metadata `json:"metadata"`
 	}
 	if err := c.do(req, "uploadfile", &out); err != nil {
@@ -610,14 +618,11 @@ type UserInfo struct {
 // GetUserInfo returns account information (email, storage quota and usage) for
 // the authenticated user.
 func (c *Client) GetUserInfo(ctx context.Context) (*UserInfo, error) {
-	var out struct {
-		envelope
-		UserInfo
-	}
+	var out UserInfo
 	if err := c.call(ctx, "userinfo", nil, &out); err != nil {
 		return nil, err
 	}
-	return &out.UserInfo, nil
+	return &out, nil
 }
 
 // FileChecksums holds a file's metadata and content hashes from checksumfile.
@@ -635,7 +640,6 @@ func (c *Client) ChecksumFile(ctx context.Context, fileID int64) (*FileChecksums
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	var out struct {
-		envelope
 		Metadata *Metadata `json:"metadata"`
 		SHA1     string    `json:"sha1"`
 		SHA256   string    `json:"sha256"`
@@ -695,17 +699,7 @@ func (c *Client) GetFilePubLink(ctx context.Context, fileID int64, opts LinkOpti
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	opts.apply(params)
-	var out struct {
-		envelope
-		PubLinkResult
-	}
-	if err := c.call(ctx, "getfilepublink", params, &out); err != nil {
-		return nil, err
-	}
-	if out.Link == "" {
-		return nil, noAnswer("getfilepublink", errNoLink)
-	}
-	return &out.PubLinkResult, nil
+	return c.callPubLink(ctx, "getfilepublink", params)
 }
 
 // GetFolderPubLink creates a public share link for an entire folder. Like
@@ -714,17 +708,7 @@ func (c *Client) GetFolderPubLink(ctx context.Context, folderID int64, opts Link
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(folderID, 10))
 	opts.apply(params)
-	var out struct {
-		envelope
-		PubLinkResult
-	}
-	if err := c.call(ctx, "getfolderpublink", params, &out); err != nil {
-		return nil, err
-	}
-	if out.Link == "" {
-		return nil, noAnswer("getfolderpublink", errNoLink)
-	}
-	return &out.PubLinkResult, nil
+	return c.callPubLink(ctx, "getfolderpublink", params)
 }
 
 // UploadFromURL tells pCloud to fetch remoteURL directly into folderID — the
@@ -735,7 +719,6 @@ func (c *Client) UploadFromURL(ctx context.Context, remoteURL string, folderID i
 	params.Set("url", remoteURL)
 	params.Set("folderid", strconv.FormatInt(folderID, 10))
 	var out struct {
-		envelope
 		Metadata []Metadata `json:"metadata"`
 	}
 	// pCloud's remote-fetch-into-account endpoint is literally named "downloadfile"
@@ -760,18 +743,7 @@ func (c *Client) GetStreamLink(ctx context.Context, fileID int64, audio bool) (s
 	}
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
-	var out struct {
-		envelope
-		Hosts []string `json:"hosts"`
-		Path  string   `json:"path"`
-	}
-	if err := c.call(ctx, method, params, &out); err != nil {
-		return "", err
-	}
-	if len(out.Hosts) == 0 || out.Path == "" {
-		return "", fmt.Errorf("pcloud %s: empty hosts or path in response", method)
-	}
-	return buildDownloadURL(out.Hosts[0], out.Path)
+	return c.callLink(ctx, method, params)
 }
 
 // OAuthToken is the result of exchanging an authorization code for an access

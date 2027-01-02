@@ -42,6 +42,16 @@ type Entry struct {
 	ContentType string `json:"content_type,omitempty"`
 }
 
+// entryOf is the single place where pCloud's metadata becomes an Entry. pCloud
+// keeps file and folder ids apart; taking the wrong one would address something
+// else.
+func entryOf(m pcloud.Metadata) Entry {
+	if m.IsFolder {
+		return Entry{Name: m.Name, ID: m.FolderID, IsFolder: true}
+	}
+	return Entry{Name: m.Name, ID: m.FileID, Size: m.Size, ContentType: m.ContentType}
+}
+
 // DeleteResult acknowledges a delete/revoke that returns no payload.
 type DeleteResult struct {
 	Deleted bool `json:"deleted"`
