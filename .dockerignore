@@ -5,6 +5,8 @@
 result_*.txt
 *.test
 credentials.json
+.env
+.env.*
 README.md
 *.md
 !go.mod
