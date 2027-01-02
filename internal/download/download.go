@@ -116,6 +116,13 @@ func (d *Downloader) Folder(ctx context.Context, name string, tree *pcloud.Metad
 	}
 	defer root.Close()
 
+	// Names and local obstacles are known in advance, so check the whole tree
+	// before the first byte: a refusal then leaves nothing half-downloaded.
+	if err := check(root, tree, name); err != nil {
+		return Stats{}, err
+	}
+
+	// From here on a failure can still leave files behind; s says how many.
 	var s Stats
 	if err := mkdir(root, name); err != nil {
 		return s, err
@@ -124,6 +131,29 @@ func (d *Downloader) Folder(ctx context.Context, name string, tree *pcloud.Metad
 		return s, err
 	}
 	return s, nil
+}
+
+// check walks the tree without writing and reports the first name that is unsafe
+// or already taken locally.
+func check(root *os.Root, node *pcloud.Metadata, rel string) error {
+	if fi, err := root.Lstat(rel); err == nil && !fi.IsDir() {
+		return fmt.Errorf("%s: %w and is not a directory", rel, ErrExists)
+	}
+	for i := range node.Contents {
+		child := &node.Contents[i]
+		if _, err := safepath.SafeName(child.Name); err != nil {
+			return fmt.Errorf("download aborted at %q: %w", child.Name, err)
+		}
+		childRel := filepath.Join(rel, child.Name)
+		if child.IsFolder {
+			if err := check(root, child, childRel); err != nil {
+				return err
+			}
+		} else if _, err := root.Lstat(childRel); err == nil {
+			return fmt.Errorf("%s: %w", childRel, ErrExists)
+		}
+	}
+	return nil
 }
 
 func (d *Downloader) walk(ctx context.Context, root *os.Root, node *pcloud.Metadata, rel string, s *Stats) error {
@@ -199,6 +229,13 @@ func (d *Downloader) downloadFile(ctx context.Context, root *os.Root, meta *pclo
 		_ = root.Remove(tmp)
 		return 0, fmt.Errorf("close %s: %w", tmp, closeErr)
 	}
+	// A cut connection is an error already; this catches a complete transfer of
+	// something else, such as a file changed after the listing. Size is 0 when the
+	// caller does not know it.
+	if meta.Size > 0 && n != meta.Size {
+		_ = root.Remove(tmp)
+		return 0, fmt.Errorf("%s: received %d bytes, but pCloud lists %d; list the folder again and retry", rel, n, meta.Size)
+	}
 	if err := commit(root, tmp, rel); err != nil {
 		_ = root.Remove(tmp)
 		return 0, err
@@ -227,16 +264,16 @@ func commit(root *os.Root, tmp, rel string) error {
 
 // createTemp opens an exclusive (O_EXCL) temp file next to rel — same
 // directory, so the final rename cannot cross a filesystem boundary and stays
-// atomic. The suffix is random so the temp name cannot collide with a real
-// remote name in the same listing; O_EXCL turns any remaining collision into a
-// retry instead of an overwrite.
+// atomic. The name is random so it cannot collide with a real remote name in the
+// same listing, and short so that it fits wherever rel does; O_EXCL turns any
+// remaining collision into a retry instead of an overwrite.
 func createTemp(root *os.Root, rel string) (string, *os.File, error) {
 	for range 4 {
 		suffix, err := randomSuffix()
 		if err != nil {
 			return "", nil, err
 		}
-		name := rel + ".partial-" + suffix
+		name := filepath.Join(filepath.Dir(rel), ".partial-"+suffix)
 		f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if err == nil {
 			return name, f, nil
