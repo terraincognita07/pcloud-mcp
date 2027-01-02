@@ -23,6 +23,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,6 +39,10 @@ type Stats struct {
 	Bytes int64
 }
 
+// ErrExists is returned when the local target is already there. A download never
+// replaces or merges into anything but a real directory.
+var ErrExists = errors.New("already exists locally")
+
 // Source resolves and fetches remote files. Taking an interface keeps access
 // rules in force here: a client confined by package scope checks every file.
 type Source interface {
@@ -45,7 +50,7 @@ type Source interface {
 	Download(ctx context.Context, fileURL string, w io.Writer) (int64, error)
 }
 
-// Downloader writes into base. base is cleaned once at construction; every
+// Downloader writes into base, the directory the user chose. base is cleaned once at construction; every
 // individual write goes through an *os.Root scoped to it, so nothing the API
 // returns can move a write outside this directory.
 type Downloader struct {
@@ -84,6 +89,10 @@ func (d *Downloader) File(ctx context.Context, meta *pcloud.Metadata) (Stats, er
 		return Stats{}, err
 	}
 	defer root.Close()
+	// Fail before a long transfer; commit checks again when the bytes are here.
+	if _, err := root.Lstat(meta.Name); err == nil {
+		return Stats{}, fmt.Errorf("%s: %w", meta.Name, ErrExists)
+	}
 
 	n, err := d.downloadFile(ctx, root, meta, meta.Name)
 	if err != nil {
@@ -92,19 +101,26 @@ func (d *Downloader) File(ctx context.Context, meta *pcloud.Metadata) (Stats, er
 	return Stats{Files: 1, Bytes: n}, nil
 }
 
-// Folder walks the (recursively listed) tree rooted at root and downloads every
-// file under base, mirroring the remote structure. It fails closed: the first
+// Folder walks the (recursively listed) tree and downloads every file under
+// base/name, mirroring the remote structure. name comes from a pCloud listing,
+// so it is handled inside base like every other remote name. It fails closed: the first
 // unsafe name aborts the whole download rather than skipping the item, so a
 // malicious tree can never partially land on disk.
-func (d *Downloader) Folder(ctx context.Context, root *pcloud.Metadata) (Stats, error) {
-	osRoot, err := d.openRoot()
+func (d *Downloader) Folder(ctx context.Context, name string, tree *pcloud.Metadata) (Stats, error) {
+	if _, err := safepath.SafeName(name); err != nil {
+		return Stats{}, err
+	}
+	root, err := d.openRoot()
 	if err != nil {
 		return Stats{}, err
 	}
-	defer osRoot.Close()
+	defer root.Close()
 
 	var s Stats
-	if err := d.walk(ctx, osRoot, root, "", &s); err != nil {
+	if err := mkdir(root, name); err != nil {
+		return s, err
+	}
+	if err := d.walk(ctx, root, tree, name, &s); err != nil {
 		return s, err
 	}
 	return s, nil
@@ -123,8 +139,8 @@ func (d *Downloader) walk(ctx context.Context, root *os.Root, node *pcloud.Metad
 		if child.IsFolder {
 			// Parent dirs are always created before their children by this
 			// top-down walk, so a single-level Mkdir is sufficient.
-			if err := root.Mkdir(childRel, 0o750); err != nil && !os.IsExist(err) {
-				return fmt.Errorf("create dir %s: %w", childRel, err)
+			if err := mkdir(root, childRel); err != nil {
+				return err
 			}
 			if err := d.walk(ctx, root, &child, childRel, s); err != nil {
 				return err
@@ -141,14 +157,29 @@ func (d *Downloader) walk(ctx context.Context, root *os.Root, node *pcloud.Metad
 	return nil
 }
 
+// mkdir creates rel, or accepts a directory that is already there. Anything else
+// under that name, a symlink to a directory included, is refused.
+func mkdir(root *os.Root, rel string) error {
+	err := root.Mkdir(rel, 0o750)
+	if err == nil {
+		return nil
+	}
+	if fi, statErr := root.Lstat(rel); statErr == nil {
+		if fi.IsDir() {
+			return nil
+		}
+		return fmt.Errorf("create dir %s: %w and is not a directory", rel, ErrExists)
+	}
+	return fmt.Errorf("create dir %s: %w", rel, err)
+}
+
 // downloadFile resolves a direct link for meta and streams it to root/rel. All
 // I/O goes through the root, so neither rel nor the temp file can escape base.
 //
 // The write is atomic: bytes land in an exclusive temp file beside the target,
-// which is renamed over rel only after the transfer completes. A failed
-// transfer therefore removes only its own temp file — it can never truncate or
-// delete a file that already existed at rel (re-downloading over an old copy is
-// safe even when the network drops mid-stream).
+// which takes the name rel only after the transfer completes. A failed transfer
+// therefore removes only its own temp file, and a file that already exists at
+// rel is never touched.
 func (d *Downloader) downloadFile(ctx context.Context, root *os.Root, meta *pcloud.Metadata, rel string) (int64, error) {
 	link, err := d.client.GetFileLink(ctx, meta.FileID, true)
 	if err != nil {
@@ -168,11 +199,30 @@ func (d *Downloader) downloadFile(ctx context.Context, root *os.Root, meta *pclo
 		_ = root.Remove(tmp)
 		return 0, fmt.Errorf("close %s: %w", tmp, closeErr)
 	}
-	if err := root.Rename(tmp, rel); err != nil {
+	if err := commit(root, tmp, rel); err != nil {
 		_ = root.Remove(tmp)
-		return 0, fmt.Errorf("commit %s: %w", rel, err)
+		return 0, err
 	}
 	return n, nil
+}
+
+// commit gives tmp its final name without replacing anything. Rename alone would
+// overwrite, so the name is first claimed with an exclusive create, which also
+// fails on a symlink; of two downloads racing for a name, one gets ErrExists.
+func commit(root *os.Root, tmp, rel string) error {
+	claim, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if os.IsExist(err) {
+		return fmt.Errorf("%s: %w", rel, ErrExists)
+	}
+	if err != nil {
+		return fmt.Errorf("commit %s: %w", rel, err)
+	}
+	_ = claim.Close()
+	if err := root.Rename(tmp, rel); err != nil {
+		_ = root.Remove(rel) // the empty file created above
+		return fmt.Errorf("commit %s: %w", rel, err)
+	}
+	return nil
 }
 
 // createTemp opens an exclusive (O_EXCL) temp file next to rel — same

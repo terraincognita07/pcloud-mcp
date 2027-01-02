@@ -204,8 +204,8 @@ is in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 | `pcloud_account_info` | read-only | Account email, storage quota and used space, premium status. |
 | `pcloud_file_info` | read-only | One file's metadata (size, type, dates) and content hashes, without downloading. |
 | `pcloud_get_media_link` | read-only | Temporary streaming link for a video/audio file. |
-| `pcloud_download_file` | additive | Download one file to a local directory. |
-| `pcloud_download_folder` | additive | Mirror a folder tree locally (traversal-checked). |
+| `pcloud_download_file` | additive | Download one file to a local directory (fails rather than replace a local file). |
+| `pcloud_download_folder` | additive | Mirror a folder tree locally (traversal-checked; fails rather than replace a local file). |
 | `pcloud_upload_file` | additive | Upload a local file into a folder (a name conflict is stored as `name (2).ext`, never overwritten). |
 | `pcloud_create_folder` | additive | Create a folder. |
 | `pcloud_move_file` | additive | Rename and/or move a file (fails rather than replace another file). |

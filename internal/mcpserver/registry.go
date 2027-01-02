@@ -154,7 +154,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_download_file",
 		title:       "Download file",
-		description: "Download a single pCloud file to a local directory. Provide file_id and the file's name (both from pcloud_list_folder) and a local destination directory. The name is validated to prevent path traversal.",
+		description: "Download a single pCloud file to a local directory. Provide file_id and the file's name (both from pcloud_list_folder) and a local destination directory. The name is validated to prevent path traversal. Fails if a file with that name is already there; nothing local is replaced.",
 		effect:      additive,
 		localDisk:   true,
 	}, s.DownloadFile)
@@ -162,7 +162,7 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_download_folder",
 		title:       "Download folder",
-		description: "Download a pCloud folder and its entire subtree to a local directory, mirroring the structure under destination/<name>. Every remote name is validated to prevent path traversal; the download aborts if any name is unsafe.",
+		description: "Download a pCloud folder and its entire subtree to a local directory, mirroring the structure under destination/<name>. Every remote name is validated to prevent path traversal; the download aborts if any name is unsafe or a local file is in the way; nothing local is replaced.",
 		effect:      additive,
 		localDisk:   true,
 	}, s.DownloadFolder)

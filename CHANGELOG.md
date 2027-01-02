@@ -13,6 +13,8 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
   file that was there. Folders get the same check.
+- Downloads no longer replace local files: if the name is taken, the download fails and the file stays as
+  it was. The name of a downloaded folder gets the same containment as the names inside it.
 - An answer from pCloud without a result code, or without the promised file, folder or link, is an error.
   Before, an empty answer to a delete was reported as "deleted".
 - When a change was sent but no usable answer came back, the error says that it may still have happened.
