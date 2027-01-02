@@ -11,6 +11,8 @@ All notable changes to this project are documented here. Format loosely follows
 - Every tool now has a human-readable title.
 
 ### Fixed
+- `pcloud_read_file` reads UTF-16 text, which Windows programs often write. When it returns a link instead
+  of content, it now says why.
 - Self-hosting guide: how to let the container read `credentials.json` without opening it to everyone, and
   how to go back to the previous version. `.env` is now ignored by Git and left out of the image build.
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
@@ -33,6 +35,8 @@ All notable changes to this project are documented here. Format loosely follows
 - **Action needed for local use:** downloads and uploads now work only inside one folder, which you name
   with `--local-dir` or `PCLOUD_MCP_LOCAL_DIR`. Until then these three tools refuse and say how to turn
   them on. Remote (HTTP) mode is not affected.
+- `pcloud_read_file` returns a long text in parts of 64 KiB instead of up to 5 MiB at once, and says how to
+  get the next part. `max_bytes` now sets the size of a part (up to 512 KiB), and `offset` continues.
 - `serve` refuses unexpected arguments instead of ignoring them and everything after them.
 - The README says that this is a community project, not pCloud's own MCP service.
 - Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on

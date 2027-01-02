@@ -3,11 +3,13 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -101,68 +103,136 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 
 // --- read_file ---
 
-// Read limits keep an inline response bounded. A file over the cap (or a binary
-// the model can't render) comes back as a temporary download link instead of
-// bytes, so reading a large file never overflows the context.
+// Read limits keep an inline response bounded. Text comes in pages that fit a
+// model's context; an image cannot be cut, so a large one comes back as a link.
 const (
-	defaultReadCap = 5 << 20  // 5 MiB
-	maxReadCap     = 10 << 20 // 10 MiB
+	maxReadFile     = 10 << 20  // 10 MiB: larger files are not fetched at all
+	maxInlineImage  = 5 << 20   // 5 MiB
+	defaultTextPage = 64 << 10  // 64 KiB
+	maxTextPage     = 512 << 10 // 512 KiB
 )
 
-// ReadFileInput selects a file and an optional inline byte cap.
+// ReadFileInput selects a file and, for text, the part to return.
 type ReadFileInput struct {
 	FileID   int64 `json:"file_id" jsonschema:"pCloud file id to read (from pcloud_list_folder)"`
-	MaxBytes int   `json:"max_bytes,omitempty" jsonschema:"max bytes to pull inline; default 5MiB, hard max 10MiB. A larger file returns a temporary download link instead of content"`
+	Offset   int   `json:"offset,omitempty" jsonschema:"for a long text: byte offset to continue from, as given at the end of the previous part; default 0"`
+	MaxBytes int   `json:"max_bytes,omitempty" jsonschema:"for a long text: max bytes to return in this part; default 64 KiB, max 512 KiB"`
 }
 
 // ReadFileOutput describes how the content came back: text/image inline, or a
-// link for oversized/binary files.
+// link together with the reason why there is no content.
 type ReadFileOutput struct {
 	FileID      int64  `json:"file_id"`
 	Kind        string `json:"kind"` // "text", "image", or "link"
 	ContentType string `json:"content_type,omitempty"`
 	Bytes       int64  `json:"bytes,omitempty"`
-	Link        string `json:"link,omitempty"` // set when kind == "link"
+	Link        string `json:"link,omitempty"`   // set when kind == "link"
+	Reason      string `json:"reason,omitempty"` // set when kind == "link"
 }
 
 // ReadFile returns a file's content inline (text or image), falling back to a
 // temporary download link for oversized or non-renderable files.
 func (s *Server) ReadFile(ctx context.Context, _ *mcp.CallToolRequest, in ReadFileInput) (*mcp.CallToolResult, ReadFileOutput, error) {
-	limit := in.MaxBytes
-	if limit <= 0 {
-		limit = defaultReadCap
-	}
-	if limit > maxReadCap {
-		limit = maxReadCap
-	}
-
 	link, err := s.client.GetFileLink(ctx, in.FileID, false)
 	if err != nil {
 		return nil, ReadFileOutput{}, err
 	}
+	asLink := func(mime string, n int, reason string) (*mcp.CallToolResult, ReadFileOutput, error) {
+		return nil, ReadFileOutput{FileID: in.FileID, Kind: "link", ContentType: mime, Bytes: int64(n), Link: link, Reason: reason}, nil
+	}
+
 	var buf bytes.Buffer
-	if _, err := s.client.Download(ctx, link, &cappedWriter{w: &buf, max: int64(limit)}); err != nil {
+	if _, err := s.client.Download(ctx, link, &cappedWriter{w: &buf, max: maxReadFile}); err != nil {
 		if errors.Is(err, errCapExceeded) {
-			// Too big to inline → hand back the (working) temporary link.
-			return nil, ReadFileOutput{FileID: in.FileID, Kind: "link", Link: link}, nil
+			return asLink("", 0, "the file is larger than 10 MiB")
 		}
 		return nil, ReadFileOutput{}, err
 	}
 
 	data := buf.Bytes()
-	ct := http.DetectContentType(data)
-	mime := strings.SplitN(ct, ";", 2)[0]
+	mime, _, _ := strings.Cut(http.DetectContentType(data), ";")
 	switch {
-	case strings.HasPrefix(ct, "text/") && utf8.Valid(data):
-		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
-		return res, ReadFileOutput{FileID: in.FileID, Kind: "text", ContentType: mime, Bytes: int64(len(data))}, nil
 	case isInlineImage(mime):
+		if len(data) > maxInlineImage {
+			return asLink(mime, len(data), "the image is larger than 5 MiB; pcloud_get_thumbnail can show a smaller version")
+		}
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: data, MIMEType: mime}}}
 		return res, ReadFileOutput{FileID: in.FileID, Kind: "image", ContentType: mime, Bytes: int64(len(data))}, nil
-	default:
-		// Binary the model can't render inline → link, not raw bytes.
-		return nil, ReadFileOutput{FileID: in.FileID, Kind: "link", ContentType: mime, Bytes: int64(len(data)), Link: link}, nil
+	case !strings.HasPrefix(mime, "text/"):
+		return asLink(mime, len(data), "the file is neither text nor an image that can be shown")
 	}
+
+	text, ok := decodeText(data)
+	if !ok {
+		return asLink(mime, len(data), "the text is not in UTF-8 or UTF-16 (older files are often in Windows-1251 or similar); it has to be converted before it can be read here")
+	}
+	page, note, err := textPage(text, in.Offset, in.MaxBytes)
+	if err != nil {
+		return nil, ReadFileOutput{}, err
+	}
+	res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: page}}}
+	if note != "" {
+		res.Content = append(res.Content, &mcp.TextContent{Text: note})
+	}
+	return res, ReadFileOutput{FileID: in.FileID, Kind: "text", ContentType: mime, Bytes: int64(len(page))}, nil
+}
+
+// decodeText returns data as UTF-8 without a byte order mark. UTF-16 is accepted
+// only with its mark (Windows writes one); without it the encoding would be a
+// guess, and a wrong guess looks like a corrupt file.
+func decodeText(data []byte) (string, bool) {
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
+		order = binary.BigEndian
+	default:
+		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+		return string(data), utf8.Valid(data)
+	}
+	data = data[2:]
+	if len(data)%2 != 0 {
+		return "", false
+	}
+	units := make([]uint16, len(data)/2)
+	for i := range units {
+		units[i] = order.Uint16(data[2*i:])
+	}
+	return string(utf16.Decode(units)), true
+}
+
+// textPage returns the part of text that starts at offset and a note telling the
+// model where it stands; the note is empty when the page is the whole text. Parts
+// never split a character, and consecutive parts join back into the text.
+func textPage(text string, offset, limit int) (page, note string, err error) {
+	if limit <= 0 {
+		limit = defaultTextPage
+	}
+	limit = min(max(limit, utf8.UTFMax), maxTextPage) // at least one character, or paging would stall
+	if offset < 0 || offset > len(text) {
+		return "", "", fmt.Errorf("offset %d is outside the text, which has %d bytes", offset, len(text))
+	}
+	start := charStart(text, offset)
+	end := charStart(text, min(start+limit, len(text)))
+	if start == 0 && end == len(text) {
+		return text, "", nil
+	}
+	note = fmt.Sprintf("[This is a part of the file: bytes %d to %d of %d.", start, end, len(text))
+	if end < len(text) {
+		note += fmt.Sprintf(" To continue, call pcloud_read_file again with offset=%d.]", end)
+	} else {
+		note += " This is the end of the file.]"
+	}
+	return text[start:end], note, nil
+}
+
+// charStart moves i back to the start of the character it falls into.
+func charStart(text string, i int) int {
+	for i < len(text) && i > 0 && !utf8.RuneStart(text[i]) {
+		i--
+	}
+	return i
 }
 
 // isInlineImage reports whether ct is an image format the model can view inline.
