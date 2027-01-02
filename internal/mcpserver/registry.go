@@ -90,7 +90,7 @@ func add[In, Out any](r registry, s spec, h mcp.ToolHandlerFor[In, Out]) {
 		Title:       s.title,
 		Description: s.description,
 		Annotations: s.annotations(),
-	}, logged(r.opts.Logger, s.name, h))
+	}, h)
 }
 
 // contentOnly adapts a handler whose payload is a content block (file text, an
@@ -117,6 +117,9 @@ func contentOnly[In, Out any](h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[
 // Register adds the tools that opts allows to m.
 func (s *Server) Register(m *mcp.Server, opts Options) {
 	r := registry{server: m, opts: opts}
+	if opts.Logger != nil {
+		m.AddReceivingMiddleware(logFailedCalls(opts.Logger))
+	}
 
 	add(r, spec{
 		name:        "pcloud_list_folder",

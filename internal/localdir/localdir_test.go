@@ -105,3 +105,14 @@ func TestConfinement(t *testing.T) {
 		t.Errorf("outside was changed: %v", entries)
 	}
 }
+
+// TestOpenRefusesNonFiles: uploading a directory makes no sense.
+func TestOpenRefusesNonFiles(t *testing.T) {
+	d, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Open("."); !errors.Is(err, ErrNotFile) {
+		t.Errorf("err = %v; want ErrNotFile", err)
+	}
+}

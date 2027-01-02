@@ -41,6 +41,10 @@ Version 0.6.0 was never published; its changes are part of this one.
 - Failed tool calls and refused requests (HTTP 401) appear in the log, without file names, paths or tokens.
 
 ### Fixed
+- In local mode, a stop signal ends running calls and lets them clean up. Before, an interrupted download
+  left a `.partial-…` file behind.
+- `serve --http ""` is an error instead of starting the local mode. `serve -h` ends with exit code 0.
+- Uploading a folder or a named pipe is refused at once instead of failing unclearly or hanging.
 - An empty file is listed with size 0. Before, its size was missing.
 - Stopping the remote server while a client is connected ends with exit code 0 instead of an error.
 - Sessions that a client has abandoned are dropped after 24 hours instead of staying in memory.

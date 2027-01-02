@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,7 +26,7 @@ type FolderResult struct {
 // CreateFolder creates a folder under parent_id.
 func (s *Server) CreateFolder(ctx context.Context, _ *mcp.CallToolRequest, in CreateFolderInput) (*mcp.CallToolResult, FolderResult, error) {
 	if in.Name == "" {
-		return nil, FolderResult{}, fmt.Errorf("folder name is required")
+		return nil, FolderResult{}, badInput("folder name is required")
 	}
 	md, err := s.client.CreateFolder(ctx, in.ParentID, in.Name)
 	if err != nil {
@@ -85,7 +84,7 @@ type MoveFileOutput struct {
 // MoveFile renames and/or moves a file.
 func (s *Server) MoveFile(ctx context.Context, _ *mcp.CallToolRequest, in MoveFileInput) (*mcp.CallToolResult, MoveFileOutput, error) {
 	if in.ToFolderID == nil && in.NewName == "" {
-		return nil, MoveFileOutput{}, fmt.Errorf("provide new_name, to_folder_id, or both")
+		return nil, MoveFileOutput{}, badInput("provide new_name, to_folder_id, or both")
 	}
 	md, err := s.client.RenameFile(ctx, in.FileID, in.ToFolderID, in.NewName)
 	if err != nil {
@@ -108,7 +107,7 @@ type MoveFolderInput struct {
 // MoveFolder renames and/or moves a folder.
 func (s *Server) MoveFolder(ctx context.Context, _ *mcp.CallToolRequest, in MoveFolderInput) (*mcp.CallToolResult, Entry, error) {
 	if in.ToFolderID == nil && in.NewName == "" {
-		return nil, Entry{}, fmt.Errorf("provide new_name, to_folder_id, or both")
+		return nil, Entry{}, badInput("provide new_name, to_folder_id, or both")
 	}
 	md, err := s.client.RenameFolder(ctx, in.FolderID, in.ToFolderID, in.NewName)
 	if err != nil {

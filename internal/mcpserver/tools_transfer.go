@@ -31,7 +31,7 @@ type DownloadResult struct {
 // DownloadFile downloads one file into a local directory.
 func (s *Server) DownloadFile(ctx context.Context, _ *mcp.CallToolRequest, in DownloadFileInput) (*mcp.CallToolResult, DownloadResult, error) {
 	if in.Destination == "" {
-		return nil, DownloadResult{}, fmt.Errorf("destination directory is required")
+		return nil, DownloadResult{}, badInput("destination directory is required")
 	}
 	// Checked again by the downloader; here it comes before creating folders.
 	if _, err := safepath.SafeName(in.Name); err != nil {
@@ -63,7 +63,7 @@ type DownloadFolderInput struct {
 // DownloadFolder mirrors a folder tree into a local directory.
 func (s *Server) DownloadFolder(ctx context.Context, _ *mcp.CallToolRequest, in DownloadFolderInput) (*mcp.CallToolResult, DownloadResult, error) {
 	if in.Destination == "" {
-		return nil, DownloadResult{}, fmt.Errorf("destination directory is required")
+		return nil, DownloadResult{}, badInput("destination directory is required")
 	}
 	// Checked again by the downloader; here it saves listing the whole tree.
 	if _, err := safepath.SafeName(in.Name); err != nil {
@@ -109,7 +109,7 @@ type UploadResult struct {
 // UploadFile uploads a local file into a pCloud folder.
 func (s *Server) UploadFile(ctx context.Context, _ *mcp.CallToolRequest, in UploadFileInput) (*mcp.CallToolResult, UploadResult, error) {
 	if in.LocalPath == "" {
-		return nil, UploadResult{}, fmt.Errorf("local_path is required")
+		return nil, UploadResult{}, badInput("local_path is required")
 	}
 	name := in.Name
 	if name == "" {
@@ -155,7 +155,7 @@ type UploadFromURLOutput struct {
 // UploadFromURL has pCloud fetch a remote URL straight into a folder.
 func (s *Server) UploadFromURL(ctx context.Context, _ *mcp.CallToolRequest, in UploadFromURLInput) (*mcp.CallToolResult, UploadFromURLOutput, error) {
 	if in.URL == "" {
-		return nil, UploadFromURLOutput{}, fmt.Errorf("url is required")
+		return nil, UploadFromURLOutput{}, badInput("url is required")
 	}
 	mds, err := s.client.UploadFromURL(ctx, in.URL, in.FolderID)
 	if err != nil {

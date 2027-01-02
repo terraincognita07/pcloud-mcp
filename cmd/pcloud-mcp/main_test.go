@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -165,3 +166,89 @@ func TestSessionTimeoutIsSane(t *testing.T) {
 		t.Errorf("sessions end after %v", sessionTimeout)
 	}
 }
+
+// TestStopDuringDownload: when the server is stopped or the client hangs up in
+// the middle of a download, nothing may stay on disk, neither under the final
+// name nor as a temporary file.
+func TestStopDuringDownload(t *testing.T) {
+	for _, how := range []string{"signal", "client hangs up"} {
+		t.Run(how, func(t *testing.T) {
+			started := make(chan struct{})
+			fake := roundTripper(func(r *http.Request) (*http.Response, error) {
+				body := io.ReadCloser(http.NoBody)
+				switch r.URL.Path {
+				case "/checksumfile":
+					body = io.NopCloser(strings.NewReader(`{"result":0,"metadata":{"name":"f","fileid":1,"size":1000}}`))
+				case "/getfilelink":
+					body = io.NopCloser(strings.NewReader(`{"result":0,"hosts":["cdn"],"path":"/f"}`))
+				case "/f":
+					body = &endlessBody{ctx: r.Context(), started: started}
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: body, Request: r}, nil
+			})
+			dir := t.TempDir()
+			client := pcloud.New("tok", pcloud.RegionUS, pcloud.WithHTTPClient(&http.Client{Transport: fake}))
+			srv, err := newMCPServer(client, false, limits{localDir: dir}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			fromClient, toServer := io.Pipe()
+			fromServer, toClient := io.Pipe()
+			st := &mcp.IOTransport{Reader: fromClient, Writer: toClient}
+			ct := &mcp.IOTransport{Reader: fromServer, Writer: toServer}
+			ended := make(chan error, 1)
+			go func() { ended <- runUntilDone(ctx, srv, st) }()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "t"}, nil).Connect(context.Background(), ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "pcloud_download_file", Arguments: map[string]any{"file_id": 1, "name": "f", "destination": "."}})
+			}()
+			<-started
+			if how == "signal" {
+				stop()
+			} else {
+				toServer.Close()
+				fromServer.Close()
+			}
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Errorf("err = %v; want a normal end", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the server is still running")
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("left on disk: %v", entries)
+			}
+		})
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// endlessBody gives a few bytes and then waits for the end of the request. Like
+// net/http it reports the cause of that end.
+type endlessBody struct {
+	ctx     context.Context
+	started chan struct{}
+	sent    bool
+}
+
+func (b *endlessBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		return copy(p, "partial"), nil
+	}
+	close(b.started)
+	<-b.ctx.Done()
+	return 0, context.Cause(b.ctx)
+}
+
+func (b *endlessBody) Close() error { return nil }

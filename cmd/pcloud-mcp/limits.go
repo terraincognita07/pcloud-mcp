@@ -46,6 +46,12 @@ func parseServeArgs(args []string, getenv func(string) string) (httpAddr string,
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
+	// An empty variable in a start script must not turn a remote server into a
+	// local one without a word.
+	if set["http"] && *addr == "" {
+		return "", limits{}, fmt.Errorf("--http needs an address, e.g. 127.0.0.1:8080")
+	}
+
 	lim.readOnly = *readOnly
 	if v := strings.TrimSpace(getenv(envReadOnly)); !set["read-only"] && v != "" {
 		if lim.readOnly, err = strconv.ParseBool(v); err != nil {

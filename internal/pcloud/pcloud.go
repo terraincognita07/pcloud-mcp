@@ -136,6 +136,12 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("pcloud %s: result %d: %s", e.Method, e.Result, e.Message)
 }
 
+// HTTPStatusError is an HTTP status other than 200. pCloud reports its own errors
+// with status 200, so this means trouble on the way or on the server.
+type HTTPStatusError int
+
+func (e HTTPStatusError) Error() string { return fmt.Sprintf("http %d", int(e)) }
+
 // envelope is the common header every pCloud JSON response carries. Result is a
 // pointer so that a missing code is not mistaken for 0, which means success.
 type envelope struct {
@@ -243,7 +249,7 @@ func (c *Client) do(req *http.Request, method string, out interface{}) error {
 		return noAnswer(method, fmt.Errorf("read body: %w", guard.explain(err)))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return noAnswer(method, fmt.Errorf("http %d", resp.StatusCode))
+		return noAnswer(method, HTTPStatusError(resp.StatusCode))
 	}
 
 	var env envelope
@@ -402,7 +408,7 @@ func (c *Client) Download(ctx context.Context, fileURL string, w io.Writer) (int
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("pcloud download: http %d", resp.StatusCode)
+		return 0, fmt.Errorf("pcloud download: %w", HTTPStatusError(resp.StatusCode))
 	}
 	n, err := io.Copy(w, guard.watch(resp.Body))
 	if err != nil {

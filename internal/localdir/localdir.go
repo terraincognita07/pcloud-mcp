@@ -24,6 +24,9 @@ var ErrOff = errors.New("access to local files is off: the user must choose one 
 // ErrOutside is returned for a path outside the allowed folder.
 var ErrOutside = errors.New("outside the allowed local folder")
 
+// ErrNotFile is returned by Open for a directory, a pipe or a device.
+var ErrNotFile = errors.New("not a regular file")
+
 // Dir is the allowed folder. The nil Dir is valid and refuses everything.
 type Dir struct{ path string }
 
@@ -42,7 +45,8 @@ func New(path string) (*Dir, error) {
 	return &Dir{filepath.Clean(path)}, nil
 }
 
-// Open opens the file p for reading.
+// Open opens the file p for reading. Anything but a regular file is refused
+// before it is opened: opening a named pipe waits for a writer, maybe forever.
 func (d *Dir) Open(p string) (*os.File, error) {
 	rel, err := d.rel(p)
 	if err != nil {
@@ -53,6 +57,13 @@ func (d *Dir) Open(p string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
+	fi, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", p, ErrNotFile)
+	}
 	return root.Open(rel)
 }
 
