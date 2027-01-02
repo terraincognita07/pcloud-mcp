@@ -5,6 +5,30 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [0.7.0] — 2027-01-02
+
+Version 0.6.0 was never published; its changes are part of this one.
+
+### Changed
+- **Action needed for local use:** downloads and uploads now work only inside one folder, which you name
+  with `--local-dir` or `PCLOUD_MCP_LOCAL_DIR`. Until then these three tools refuse and say how to turn
+  them on. Remote (HTTP) mode is not affected.
+- The tools that return temporary links now say that pCloud opens them only from the server's own IP
+  address. With a remote server, use a public share link to open a file on another device.
+- `pcloud_read_file` returns a long text in parts of 64 KiB instead of up to 5 MiB at once, and says how to
+  get the next part. `max_bytes` now sets the size of a part (up to 512 KiB), and `offset` continues.
+- `serve` refuses unexpected arguments instead of ignoring them and everything after them.
+- The README says that this is a community project, not pCloud's own MCP service.
+- Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on
+  a `pcloud.API` interface. Tool names are unchanged.
+- **Copies and uploads no longer overwrite.** pCloud replaces a same-named file by default.
+  `pcloud_copy_file` / `pcloud_copy_folder` now send `noover` and fail on a conflict;
+  `pcloud_save_text` / `pcloud_upload_file` now send `renameifexists`, so the new file is stored as
+  `name (2).ext` and the returned name says so.
+- MCP Go SDK `v1.6.1 → v1.9.1` and all indirect modules; `golangci-lint` 2.16.0, `govulncheck`
+  1.11.0 (1.1.4 panics on Go 1.27), `gosec` 2.31.0; CI actions `checkout` 7.0.1, `setup-go` 7.1.0,
+  `codecov-action` 7.2.0, `golangci-lint-action` 10.0.0.
+
 ### Added
 - Ready-made builds for Linux, macOS and Windows on the release page, with signed provenance that
   `gh attestation verify` checks.
@@ -40,39 +64,6 @@ All notable changes to this project are documented here. Format loosely follows
 - An answer from pCloud without a result code, or without the promised file, folder or link, is an error.
   Before, an empty answer to a delete was reported as "deleted".
 - When a change was sent but no usable answer came back, the error says that it may still have happened.
-
-### Changed
-- The tools that return temporary links now say that pCloud opens them only from the server's own IP
-  address. With a remote server, use a public share link to open a file on another device.
-- **Action needed for local use:** downloads and uploads now work only inside one folder, which you name
-  with `--local-dir` or `PCLOUD_MCP_LOCAL_DIR`. Until then these three tools refuse and say how to turn
-  them on. Remote (HTTP) mode is not affected.
-- `pcloud_read_file` returns a long text in parts of 64 KiB instead of up to 5 MiB at once, and says how to
-  get the next part. `max_bytes` now sets the size of a part (up to 512 KiB), and `offset` continues.
-- `serve` refuses unexpected arguments instead of ignoring them and everything after them.
-- The README says that this is a community project, not pCloud's own MCP service.
-- Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on
-  a `pcloud.API` interface. Tool names, inputs, descriptions and hints are unchanged.
-
-## [0.6.0] — 2027-01-01
-
-### Security
-- Build toolchain `go1.26.4 → go1.27.5`. `govulncheck` reported 22 stdlib advisories reachable
-  from this code on 1.26.4 (mostly `net/http` and `crypto/tls`, plus two `os.Root` containment
-  escapes: GO-2026-4970 on Unix, GO-2026-6604 on Windows) and none on 1.27.5.
-- The Docker build now honours the toolchain pin. The official `golang` image sets
-  `GOTOOLCHAIN=local`, so the pin in `go.mod` had no effect there.
-
-### Changed
-- **Copies and uploads no longer overwrite.** pCloud replaces a same-named file by default.
-  `pcloud_copy_file` / `pcloud_copy_folder` now send `noover` and fail on a conflict;
-  `pcloud_save_text` / `pcloud_upload_file` now send `renameifexists`, so the new file is stored as
-  `name (2).ext` and the returned name says so.
-- MCP Go SDK `v1.6.1 → v1.9.1` and all indirect modules; `golangci-lint` 2.16.0, `govulncheck`
-  1.11.0 (1.1.4 panics on Go 1.27), `gosec` 2.31.0; CI actions `checkout` 7.0.1, `setup-go` 7.1.0,
-  `codecov-action` 7.2.0, `golangci-lint-action` 10.0.0.
-
-### Fixed
 - `pcloud_read_file` and `pcloud_get_thumbnail` came back to Claude as metadata only (size and type,
   no text or image). Hosts that prefer `structuredContent` ignored the content beside it; these two
   tools no longer send it when they return a file or image inline.
@@ -81,6 +72,13 @@ All notable changes to this project are documented here. Format loosely follows
 - `pcloud-mcp auth` could close its callback server before the browser received the page, showing a
   connection error instead of the outcome. It now waits for the response to be delivered.
 - HTTP mode now shuts down gracefully on `SIGTERM` (`docker stop`, systemd), not only on `SIGINT`.
+
+### Security
+- Build toolchain `go1.26.4 → go1.27.5`. `govulncheck` reported 22 stdlib advisories reachable
+  from this code on 1.26.4 (mostly `net/http` and `crypto/tls`, plus two `os.Root` containment
+  escapes: GO-2026-4970 on Unix, GO-2026-6604 on Windows) and none on 1.27.5.
+- The Docker build now honours the toolchain pin. The official `golang` image sets
+  `GOTOOLCHAIN=local`, so the pin in `go.mod` had no effect there.
 
 ## [0.5.1] — 2026-07-07
 

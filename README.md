@@ -91,12 +91,6 @@ you chose. The full hardening table — each control and the class of attack it 
 
 ### Install
 
-> [!IMPORTANT]
-> This page describes `main`, which is ahead of the latest release, v0.5.1. That release does not know
-> `--local-dir`, `--read-only` and `--folder-id`, so the configuration below stops it from starting, and its
-> copies and uploads replace files with the same name. Until v0.7.0 is out, install with `@main` instead of
-> `@latest`. `pcloud-mcp version` shows what you have.
-
 ```sh
 go install github.com/terraincognita07/pcloud-mcp/cmd/pcloud-mcp@latest
 ```
@@ -105,7 +99,7 @@ go install github.com/terraincognita07/pcloud-mcp/cmd/pcloud-mcp@latest
 date to get the standard library's security fixes.
 
 Or download a ready-made build for Linux, macOS or Windows from
-[Releases](https://github.com/terraincognita07/pcloud-mcp/releases) (available from v0.7.0 on). Each file carries a
+[Releases](https://github.com/terraincognita07/pcloud-mcp/releases). Each file carries a
 signed statement that this repository's release workflow built it. With the
 [GitHub CLI](https://cli.github.com) you can check it before you unpack:
 
