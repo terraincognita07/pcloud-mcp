@@ -6,6 +6,8 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- Ready-made builds for Linux, macOS and Windows on the release page, with signed provenance that
+  `gh attestation verify` checks.
 - `--read-only` (`PCLOUD_MCP_READ_ONLY`) exposes only the 6 tools that change nothing.
 - `--folder-id` (`PCLOUD_MCP_FOLDER_ID`) limits the server to one pCloud folder and everything below it.
 - Every tool now has a human-readable title.

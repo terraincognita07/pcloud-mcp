@@ -48,6 +48,11 @@ check: vet lint test ## Vet, lint, and test — the pre-commit gate
 docker: ## Build the container image
 	docker build -t $(BINARY) .
 
+.PHONY: dist
+dist: ## Build the release archives for every platform into dist/
+	./scripts/dist.sh
+
 .PHONY: clean
 clean: ## Remove build artifacts
+	rm -rf dist
 	rm -f $(BINARY) $(BINARY).exe coverage.out

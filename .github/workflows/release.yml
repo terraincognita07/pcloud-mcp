@@ -1,0 +1,42 @@
+name: Release
+
+# Started by hand: Actions → Release → Run workflow. It builds the version named
+# in cmd/pcloud-mcp/main.go and leaves a DRAFT release with the files attached.
+# Nobody sees the draft until a maintainer publishes it, which also creates the
+# tag. The files have to be there before that: published releases are immutable.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    name: draft release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the draft release
+      id-token: write       # sign the provenance as this workflow
+      attestations: write   # store the provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false   # build what gets published from scratch
+      - run: go test ./...
+      - run: make dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(cat dist/VERSION)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release or draft $tag already exists. Raise the version, or delete the draft."; exit 1
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" \
+            --notes-file dist/NOTES.md dist/SHA256SUMS dist/pcloud-mcp_*

@@ -98,6 +98,18 @@ go install github.com/terraincognita07/pcloud-mcp/cmd/pcloud-mcp@latest
 `go install` builds with your local Go and ignores this project's pinned toolchain, so keep Go up to
 date to get the standard library's security fixes.
 
+Or download a ready-made build for Linux, macOS or Windows from
+[Releases](https://github.com/terraincognita07/pcloud-mcp/releases) (available from v0.7.0 on). Each file carries a
+signed statement that this repository's release workflow built it. With the
+[GitHub CLI](https://cli.github.com) you can check it before you unpack:
+
+```sh
+gh attestation verify pcloud-mcp_0.7.0_linux_amd64.tar.gz --repo terraincognita07/pcloud-mcp
+```
+
+The builds are not signed with an Apple or Microsoft certificate, so macOS and Windows may warn about
+an unknown developer.
+
 Or build from source:
 
 ```sh
