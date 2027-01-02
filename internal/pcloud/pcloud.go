@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Region identifies which pCloud data region an account lives in. The region is
@@ -63,6 +64,8 @@ type Client struct {
 	host   string
 	token  string
 	scheme string // "https" in production; overridable for tests
+
+	readStall, changeStall time.Duration
 }
 
 // Option customises a Client.
@@ -87,10 +90,13 @@ func withBaseURL(raw string) Option {
 // New returns a Client for the given OAuth access token and region.
 func New(token string, region Region, opts ...Option) *Client {
 	c := &Client{
-		http:   &http.Client{Timeout: 0}, // no overall timeout: large downloads use ctx
+		http:   &http.Client{}, // no overall timeout: see stallGuard
 		host:   region.apiHost(),
 		token:  token,
 		scheme: "https",
+
+		readStall:   defaultReadStall,
+		changeStall: defaultChangeStall,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -197,8 +203,20 @@ func (c *Client) call(ctx context.Context, method string, params url.Values, out
 // do sends req and decodes the envelope + payload, mapping a non-zero result to
 // an *APIError. Shared by call and uploadFile.
 func (c *Client) do(req *http.Request, method string, out interface{}) error {
+	limit := c.changeStall
+	if readMethods[method] {
+		limit = c.readStall
+	}
+	guard := newStallGuard(req.Context(), limit)
+	defer guard.stop()
+	req = req.WithContext(guard.ctx)
+	if req.Body != nil {
+		req.Body = guard.watch(req.Body)
+	}
+
 	resp, err := c.http.Do(req)
 	if err != nil {
+		err = guard.explain(err)
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" { // never reached pCloud
 			return fmt.Errorf("pcloud %s: %w", method, err)
@@ -207,9 +225,9 @@ func (c *Client) do(req *http.Request, method string, out interface{}) error {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(guard.watch(resp.Body))
 	if err != nil {
-		return noAnswer(method, fmt.Errorf("read body: %w", err))
+		return noAnswer(method, fmt.Errorf("read body: %w", guard.explain(err)))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return noAnswer(method, fmt.Errorf("http %d", resp.StatusCode))
@@ -350,21 +368,23 @@ func buildDownloadURL(host, path string) (string, error) {
 // the CDN host; the link must come from GetFileLink. The body is copied with the
 // caller's context so a cancelled tool call aborts a large transfer promptly.
 func (c *Client) Download(ctx context.Context, fileURL string, w io.Writer) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
+	guard := newStallGuard(ctx, c.readStall)
+	defer guard.stop()
+	req, err := http.NewRequestWithContext(guard.ctx, http.MethodGet, fileURL, nil)
 	if err != nil {
 		return 0, fmt.Errorf("pcloud download: build request: %w", err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("pcloud download: %w", err)
+		return 0, fmt.Errorf("pcloud download: %w", guard.explain(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("pcloud download: http %d", resp.StatusCode)
 	}
-	n, err := io.Copy(w, resp.Body)
+	n, err := io.Copy(w, guard.watch(resp.Body))
 	if err != nil {
-		return n, fmt.Errorf("pcloud download: copy: %w", err)
+		return n, fmt.Errorf("pcloud download: copy: %w", guard.explain(err))
 	}
 	return n, nil
 }
@@ -776,6 +796,8 @@ func ExchangeOAuthCode(ctx context.Context, httpc *http.Client, host, clientID, 
 	if host == "" || clientID == "" || clientSecret == "" || code == "" {
 		return nil, fmt.Errorf("pcloud oauth2_token: missing host, client credentials, or code")
 	}
+	ctx, cancel := context.WithTimeout(ctx, oauthTimeout)
+	defer cancel()
 	params := url.Values{}
 	params.Set("client_id", clientID)
 	params.Set("client_secret", clientSecret)

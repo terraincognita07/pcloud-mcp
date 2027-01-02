@@ -13,6 +13,8 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 - Moving or renaming a file onto a name that is already taken is refused. pCloud silently replaces the
   file that was there. Folders get the same check.
+- A call to pCloud no longer hangs forever. It is given up after a minute without a single byte (10 minutes
+  for changes). A slow transfer that still moves is never cut off.
 - Sharing refuses an expiry date that is unreadable or past and a download limit below 1. A negative limit
   used to be dropped, which created a link without any limit.
 - Downloads no longer replace local files: if the name is taken, the download fails and the file stays as
