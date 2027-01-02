@@ -1,7 +1,8 @@
-// Package safepath constrains untrusted file and folder names — such as the
-// names returned by the pCloud API — to a chosen base directory. It is the
-// security boundary of the server: every local path the server writes to MUST
-// be built through these functions.
+// Package safepath decides whether an untrusted name, such as one returned by the
+// pCloud API, may become the name of a local file or folder. It is the first of
+// two barriers: every remote name must pass SafeName before it is used, and the
+// writing itself goes through an os.Root, which the operating system confines
+// (see package download).
 //
 // The threat it closes is path traversal via remote metadata. pCloud allows a
 // folder or file to be named "..", and an attacker who shares such a structure
@@ -14,17 +15,12 @@ package safepath
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
-var (
-	// ErrUnsafeName is returned when a single path component is not a plain,
-	// separator-free, non-traversal name.
-	ErrUnsafeName = errors.New("unsafe path component")
-	// ErrEscapes is returned when a joined path would resolve outside the base.
-	ErrEscapes = errors.New("path escapes base directory")
-)
+// ErrUnsafeName is returned when a name is not a plain, separator-free,
+// non-traversal name.
+var ErrUnsafeName = errors.New("unsafe path component")
 
 // reservedWindowsNames are device names the Windows filesystem treats specially
 // regardless of extension (CON, CON.txt, ...). They are rejected on every OS so
@@ -79,36 +75,4 @@ func SafeName(name string) (string, error) {
 		return "", fmt.Errorf("%w: %q is a reserved device name", ErrUnsafeName, name)
 	}
 	return name, nil
-}
-
-// Join validates each component with SafeName, joins them onto base, and then
-// verifies — belt and suspenders — that the cleaned result still resolves
-// inside base. SafeName alone already makes traversal impossible; the
-// containment check is a second, independent gate so the function fails closed
-// if either layer is ever weakened.
-func Join(base string, parts ...string) (string, error) {
-	for _, p := range parts {
-		if _, err := SafeName(p); err != nil {
-			return "", err
-		}
-	}
-	cleanBase := filepath.Clean(base)
-	joined := filepath.Join(append([]string{cleanBase}, parts...)...)
-	if err := within(cleanBase, joined); err != nil {
-		return "", err
-	}
-	return joined, nil
-}
-
-// within returns ErrEscapes unless target is cleanBase itself or a descendant
-// of it, compared lexically.
-func within(cleanBase, target string) error {
-	rel, err := filepath.Rel(cleanBase, target)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrEscapes, err)
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("%w: resolves to %q", ErrEscapes, target)
-	}
-	return nil
 }

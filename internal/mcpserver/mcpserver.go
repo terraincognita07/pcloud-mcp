@@ -38,7 +38,7 @@ type Entry struct {
 	Name        string `json:"name"`
 	ID          int64  `json:"id"` // folderid for folders, fileid for files
 	IsFolder    bool   `json:"is_folder"`
-	Size        int64  `json:"size,omitempty"`
+	Size        *int64 `json:"size,omitempty"` // files only; a pointer so that an empty file says 0
 	ContentType string `json:"content_type,omitempty"`
 }
 
@@ -49,7 +49,7 @@ func entryOf(m pcloud.Metadata) Entry {
 	if m.IsFolder {
 		return Entry{Name: m.Name, ID: m.FolderID, IsFolder: true}
 	}
-	return Entry{Name: m.Name, ID: m.FileID, Size: m.Size, ContentType: m.ContentType}
+	return Entry{Name: m.Name, ID: m.FileID, Size: &m.Size, ContentType: m.ContentType}
 }
 
 // DeleteResult acknowledges a delete/revoke that returns no payload.

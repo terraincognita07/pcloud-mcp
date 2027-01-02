@@ -2,7 +2,6 @@ package safepath
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 )
 
@@ -51,47 +50,15 @@ func TestSafeName_Rejected(t *testing.T) {
 	}
 }
 
-func TestJoin_StaysInsideBase(t *testing.T) {
-	base := filepath.Join("download", "root")
-	got, err := Join(base, "sub", "deeper", "file.txt")
-	if err != nil {
-		t.Fatalf("Join returned error: %v", err)
+// TestSafeName_DecodedSeparatorIsCaught: a name must be validated in its final,
+// decoded form. A decoded separator is refused, while the still-encoded literal
+// is a legitimate single name.
+func TestSafeName_DecodedSeparatorIsCaught(t *testing.T) {
+	if _, err := SafeName("etc/passwd"); err == nil {
+		t.Error("decoded separator accepted")
 	}
-	want := filepath.Join(base, "sub", "deeper", "file.txt")
-	if got != want {
-		t.Errorf("Join = %q; want %q", got, want)
-	}
-}
-
-// TestJoin_BlocksTraversal reproduces the exact attack from the Python
-// reference server: a shared folder structure whose names are "..", walking the
-// download out of the base directory. Every variant must be refused.
-func TestJoin_BlocksTraversal(t *testing.T) {
-	base := filepath.Join("home", "user", "Downloads", "MyBackup")
-	attacks := [][]string{
-		{".."},
-		{"..", "..", "tmp", ".bashrc"},    // the classic chain
-		{"sub", "..", "..", "..", "evil"}, // escape after a valid prefix
-		{"/etc", "cron.d", "evil"},        // separator smuggled in a name
-		{`..\..\Windows`},                 // windows-style traversal
-	}
-	for _, parts := range attacks {
-		if _, err := Join(base, parts...); err == nil {
-			t.Errorf("Join(base, %v) = nil error; want rejection", parts)
-		}
-	}
-}
-
-// TestJoin_DecodedSeparatorIsCaught documents the getfilelink %2F case: the
-// caller must URL-decode BEFORE validating. A decoded separator is then caught
-// by SafeName, whereas the still-encoded literal is a legitimate single name.
-func TestJoin_DecodedSeparatorIsCaught(t *testing.T) {
-	base := "out"
-	if _, err := Join(base, "etc/passwd"); err == nil { // already decoded
-		t.Error("Join with decoded separator should be rejected")
-	}
-	if _, err := Join(base, "etc%2Fpasswd"); err != nil { // still encoded = literal
-		t.Errorf("Join with literal %%2F name should pass, got %v", err)
+	if _, err := SafeName("etc%2Fpasswd"); err != nil {
+		t.Errorf("literal %%2F refused: %v", err)
 	}
 }
 

@@ -95,7 +95,7 @@ func TestListFolder(t *testing.T) {
 	if len(out.Entries) != 2 {
 		t.Fatalf("entries = %d; want 2", len(out.Entries))
 	}
-	if out.Entries[0].ID != 5 || out.Entries[0].Size != 99 || out.Entries[0].IsFolder {
+	if out.Entries[0].ID != 5 || out.Entries[0].Size == nil || *out.Entries[0].Size != 99 || out.Entries[0].IsFolder {
 		t.Errorf("file entry wrong: %+v", out.Entries[0])
 	}
 	if out.Entries[1].ID != 7 || !out.Entries[1].IsFolder {

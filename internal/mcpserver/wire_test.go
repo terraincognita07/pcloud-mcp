@@ -86,6 +86,10 @@ func TestWire_EveryTool(t *testing.T) {
 		{"pcloud_list_folder", args{"folder_id": 12}, tree,
 			[]apiCall{{"listfolder", params{"folderid": "12"}}},
 			`{"folder_id":12,"name":"D","total":1,"offset":0,"has_more":false,"entries":[{"name":"f.txt","id":13,"is_folder":false,"size":4}]}`},
+		// An empty file has a size, a folder has none.
+		{"pcloud_list_folder", args{"folder_id": 12}, `{"result":0,"metadata":{"name":"D","folderid":12,"isfolder":true,"contents":[{"name":"empty","fileid":13,"size":0},{"name":"sub","folderid":14,"isfolder":true}]}}`,
+			[]apiCall{{"listfolder", params{"folderid": "12"}}},
+			`{"folder_id":12,"name":"D","total":2,"offset":0,"has_more":false,"entries":[{"name":"empty","id":13,"is_folder":false,"size":0},{"name":"sub","id":14,"is_folder":true}]}`},
 		{"pcloud_account_info", args{}, `{"result":0,"email":"a@example.com","userid":7,"quota":10,"usedquota":4}`,
 			[]apiCall{{"userinfo", params{}}},
 			`{"email":"a@example.com","email_verified":false,"user_id":7,"quota_bytes":10,"used_bytes":4,"premium":false}`},
