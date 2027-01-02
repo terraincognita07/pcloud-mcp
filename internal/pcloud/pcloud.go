@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -138,6 +139,7 @@ type Metadata struct {
 	Hash           uint64     `json:"hash"`
 	Created        string     `json:"created"`
 	Modified       string     `json:"modified"`
+	DeletedFileID  int64      `json:"deletedfileid"` // set when a move replaced a file
 	Contents       []Metadata `json:"contents"`
 }
 
@@ -425,10 +427,53 @@ func (c *Client) DeleteFolderRecursive(ctx context.Context, folderID int64) erro
 	return c.call(ctx, "deletefolderrecursive", params, nil)
 }
 
+// ErrNameTaken is returned by RenameFile and RenameFolder when the destination
+// already holds another item with that name.
+var ErrNameTaken = errors.New("name already taken")
+
+// ensureNameFree fails with ErrNameTaken if folderID holds an item called name
+// other than self. Names are compared without regard to case: refusing a move
+// that would have been harmless is cheaper than replacing a file.
+func (c *Client) ensureNameFree(ctx context.Context, folderID int64, name string, self func(Metadata) bool) error {
+	dir, err := c.ListFolder(ctx, folderID, false)
+	if err != nil {
+		return fmt.Errorf("check destination: %w", err)
+	}
+	for _, item := range dir.Contents {
+		if strings.EqualFold(item.Name, name) && !self(item) {
+			return fmt.Errorf("%w: %q exists in the destination folder; nothing was changed", ErrNameTaken, item.Name)
+		}
+	}
+	return nil
+}
+
 // RenameFile renames and/or moves fileID. toFolderID selects the destination
 // folder — 0 is a real destination (the account root) — so it is a pointer:
 // pass nil to keep the file in its current folder and only change its name.
+//
+// pCloud replaces a same-named destination file and, unlike copyfile, offers no
+// way to refuse, so the destination is checked first. A file created there in
+// the instant between check and move is still replaced; its id then comes back
+// in DeletedFileID.
 func (c *Client) RenameFile(ctx context.Context, fileID int64, toFolderID *int64, newName string) (*Metadata, error) {
+	folder, name := toFolderID, newName
+	if folder == nil || name == "" {
+		cur, err := c.ChecksumFile(ctx, fileID)
+		if err != nil {
+			return nil, err
+		}
+		if folder == nil {
+			folder = &cur.Metadata.ParentFolderID
+		}
+		if name == "" {
+			name = cur.Metadata.Name
+		}
+	}
+	self := func(m Metadata) bool { return !m.IsFolder && m.FileID == fileID }
+	if err := c.ensureNameFree(ctx, *folder, name, self); err != nil {
+		return nil, err
+	}
+
 	params := url.Values{}
 	params.Set("fileid", strconv.FormatInt(fileID, 10))
 	if toFolderID != nil {
@@ -448,8 +493,27 @@ func (c *Client) RenameFile(ctx context.Context, fileID int64, toFolderID *int64
 }
 
 // RenameFolder renames and/or moves folderID, mirroring RenameFile (nil
-// toFolderID = keep in place; 0 = move to the account root).
+// toFolderID = keep in place; 0 = move to the account root), including the check
+// for a taken name.
 func (c *Client) RenameFolder(ctx context.Context, folderID int64, toFolderID *int64, newName string) (*Metadata, error) {
+	folder, name := toFolderID, newName
+	if folder == nil || name == "" {
+		cur, err := c.StatFolder(ctx, folderID)
+		if err != nil {
+			return nil, err
+		}
+		if folder == nil {
+			folder = &cur.ParentFolderID
+		}
+		if name == "" {
+			name = cur.Name
+		}
+	}
+	self := func(m Metadata) bool { return m.IsFolder && m.FolderID == folderID }
+	if err := c.ensureNameFree(ctx, *folder, name, self); err != nil {
+		return nil, err
+	}
+
 	params := url.Values{}
 	params.Set("folderid", strconv.FormatInt(folderID, 10))
 	if toFolderID != nil {

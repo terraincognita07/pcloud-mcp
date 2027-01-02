@@ -305,8 +305,107 @@ func TestUploadFileUnknownSize(t *testing.T) {
 
 func int64Ptr(v int64) *int64 { return &v }
 
-func TestRenameFileSendsParams(t *testing.T) {
+// nameFree answers the lookups RenameFile and RenameFolder make before they move
+// anything, so that the name is free, and passes the move itself to h.
+func nameFree(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/checksumfile", "/listfolder":
+			io.WriteString(w, `{"result":0,"metadata":{"name":"current","parentfolderid":3}}`)
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// TestRenameRefusesTakenName: pCloud's renamefile replaces a same-named file, so
+// the client must find the clash first and send no move at all.
+func TestRenameRefusesTakenName(t *testing.T) {
+	// File 5 "a.txt" and folder 6 "sub" live in folder 3. Folder 8 already holds
+	// "a.txt", "sub" and "новый.txt"; folder 3 also holds "taken.txt".
+	api := func(moves *int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			r.ParseForm()
+			switch r.URL.Path {
+			case "/checksumfile":
+				io.WriteString(w, `{"result":0,"metadata":{"name":"a.txt","fileid":5,"parentfolderid":3}}`)
+			case "/listfolder":
+				switch id := r.PostForm.Get("folderid"); id {
+				case "3":
+					io.WriteString(w, `{"result":0,"metadata":{"folderid":3,"isfolder":true,"contents":[{"name":"a.txt","fileid":5},{"name":"sub","folderid":6,"isfolder":true},{"name":"taken.txt","fileid":7}]}}`)
+				case "6":
+					io.WriteString(w, `{"result":0,"metadata":{"name":"sub","folderid":6,"parentfolderid":3,"isfolder":true}}`)
+				case "8":
+					io.WriteString(w, `{"result":0,"metadata":{"folderid":8,"isfolder":true,"contents":[{"name":"a.txt","fileid":50},{"name":"sub","folderid":60,"isfolder":true},{"name":"новый.txt","fileid":51}]}}`)
+				default:
+					t.Errorf("listed folder %q", id)
+				}
+			case "/renamefile", "/renamefolder":
+				*moves++
+				io.WriteString(w, `{"result":0,"metadata":{"name":"x","fileid":5,"folderid":6}}`)
+			default:
+				t.Errorf("unexpected call %s", r.URL.Path)
+			}
+		}
+	}
+	tests := []struct {
+		name    string
+		folder  bool
+		to      *int64
+		newName string
+		taken   bool
+	}{
+		{"file: move keeps its name, taken", false, int64Ptr(8), "", true},
+		{"file: move with new name, taken", false, int64Ptr(8), "новый.txt", true},
+		{"file: move with new name, other case", false, int64Ptr(8), "НОВЫЙ.txt", true},
+		{"file: name held by a folder", false, int64Ptr(8), "sub", true},
+		{"file: rename in place, taken", false, nil, "taken.txt", true},
+		{"file: rename in place, free", false, nil, "free.txt", false},
+		{"file: change only the case of its own name", false, nil, "A.txt", false},
+		{"file: move with new name, free", false, int64Ptr(8), "free.txt", false},
+		{"folder: move keeps its name, taken", true, int64Ptr(8), "", true},
+		{"folder: rename in place, taken", true, nil, "taken.txt", true},
+		{"folder: change only the case of its own name", true, nil, "SUB", false},
+		{"folder: move with new name, free", true, int64Ptr(8), "free", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			moves := 0
+			c := newTestClient(t, api(&moves))
+			var err error
+			if tc.folder {
+				_, err = c.RenameFolder(context.Background(), 6, tc.to, tc.newName)
+			} else {
+				_, err = c.RenameFile(context.Background(), 5, tc.to, tc.newName)
+			}
+			if tc.taken && (!errors.Is(err, ErrNameTaken) || moves != 0) {
+				t.Errorf("err = %v, moves sent = %d; want ErrNameTaken and no move", err, moves)
+			}
+			if !tc.taken && (err != nil || moves != 1) {
+				t.Errorf("err = %v, moves sent = %d; want one move", err, moves)
+			}
+		})
+	}
+}
+
+// TestRenameStopsWhenDestinationUnknown: if the check itself fails, nothing moves.
+func TestRenameStopsWhenDestinationUnknown(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/listfolder" {
+			t.Errorf("unexpected call %s", r.URL.Path)
+		}
+		io.WriteString(w, `{"result":2005,"error":"Directory does not exist."}`)
+	})
+	if _, err := c.RenameFile(context.Background(), 5, int64Ptr(8), "a.txt"); err == nil {
+		t.Error("RenameFile moved without a successful check")
+	}
+	if _, err := c.RenameFolder(context.Background(), 5, int64Ptr(8), "a"); err == nil {
+		t.Error("RenameFolder moved without a successful check")
+	}
+}
+
+func TestRenameFileSendsParams(t *testing.T) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.PostForm.Get("fileid") != "5" {
 			t.Errorf("fileid = %q", r.PostForm.Get("fileid"))
@@ -318,7 +417,7 @@ func TestRenameFileSendsParams(t *testing.T) {
 			t.Errorf("toname = %q", r.PostForm.Get("toname"))
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"renamed.txt","fileid":5}}`)
-	})
+	}))
 	if _, err := c.RenameFile(context.Background(), 5, int64Ptr(8), "renamed.txt"); err != nil {
 		t.Fatalf("RenameFile: %v", err)
 	}
@@ -328,13 +427,13 @@ func TestRenameFileSendsParams(t *testing.T) {
 // 0 is a real pCloud destination, so an explicit 0 must reach the wire as
 // tofolderid=0 (the old int sentinel silently dropped it).
 func TestRenameFileToRootSendsZero(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if got, ok := r.PostForm["tofolderid"]; !ok || got[0] != "0" {
 			t.Errorf("tofolderid = %v (present=%v); want explicit \"0\"", got, ok)
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"a.txt","fileid":5,"parentfolderid":0}}`)
-	})
+	}))
 	if _, err := c.RenameFile(context.Background(), 5, int64Ptr(0), ""); err != nil {
 		t.Fatalf("RenameFile: %v", err)
 	}
@@ -343,7 +442,7 @@ func TestRenameFileToRootSendsZero(t *testing.T) {
 // TestRenameFileNilKeepsInPlace pins the rename-only case: a nil toFolderID
 // must not send tofolderid at all.
 func TestRenameFileNilKeepsInPlace(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if _, ok := r.PostForm["tofolderid"]; ok {
 			t.Errorf("tofolderid sent for a rename-in-place: %v", r.PostForm["tofolderid"])
@@ -352,7 +451,7 @@ func TestRenameFileNilKeepsInPlace(t *testing.T) {
 			t.Errorf("toname = %q", r.PostForm.Get("toname"))
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"new.txt","fileid":5}}`)
-	})
+	}))
 	if _, err := c.RenameFile(context.Background(), 5, nil, "new.txt"); err != nil {
 		t.Fatalf("RenameFile: %v", err)
 	}
@@ -425,7 +524,7 @@ func TestDeleteFolderRecursiveSendsParams(t *testing.T) {
 }
 
 func TestRenameFolderSendsParams(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.PostForm.Get("folderid") != "5" {
 			t.Errorf("folderid = %q", r.PostForm.Get("folderid"))
@@ -437,7 +536,7 @@ func TestRenameFolderSendsParams(t *testing.T) {
 			t.Errorf("toname = %q", r.PostForm.Get("toname"))
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"renamed","folderid":5,"isfolder":true}}`)
-	})
+	}))
 	if _, err := c.RenameFolder(context.Background(), 5, int64Ptr(8), "renamed"); err != nil {
 		t.Fatalf("RenameFolder: %v", err)
 	}
@@ -447,13 +546,13 @@ func TestRenameFolderSendsParams(t *testing.T) {
 // id 0 is a real pCloud destination (the account root), so an explicit 0 must
 // reach the wire as tofolderid=0, not be dropped by an int sentinel.
 func TestRenameFolderToRootSendsZero(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if got, ok := r.PostForm["tofolderid"]; !ok || got[0] != "0" {
 			t.Errorf("tofolderid = %v (present=%v); want explicit \"0\"", got, ok)
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"sub","folderid":5,"parentfolderid":0,"isfolder":true}}`)
-	})
+	}))
 	if _, err := c.RenameFolder(context.Background(), 5, int64Ptr(0), ""); err != nil {
 		t.Fatalf("RenameFolder: %v", err)
 	}
@@ -462,7 +561,7 @@ func TestRenameFolderToRootSendsZero(t *testing.T) {
 // TestRenameFolderNilKeepsInPlace mirrors TestRenameFileNilKeepsInPlace: a nil
 // toFolderID must not send tofolderid at all.
 func TestRenameFolderNilKeepsInPlace(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newTestClient(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if _, ok := r.PostForm["tofolderid"]; ok {
 			t.Errorf("tofolderid sent for a rename-in-place: %v", r.PostForm["tofolderid"])
@@ -471,7 +570,7 @@ func TestRenameFolderNilKeepsInPlace(t *testing.T) {
 			t.Errorf("toname = %q", r.PostForm.Get("toname"))
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"newname","folderid":5,"isfolder":true}}`)
-	})
+	}))
 	if _, err := c.RenameFolder(context.Background(), 5, nil, "newname"); err != nil {
 		t.Fatalf("RenameFolder: %v", err)
 	}

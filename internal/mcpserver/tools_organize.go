@@ -75,16 +75,26 @@ type MoveFileInput struct {
 	NewName    string `json:"new_name,omitempty" jsonschema:"new name; omit to keep the current name"`
 }
 
+// MoveFileOutput is the moved file. ReplacedFileID is normally absent: a taken
+// name is refused, and only a file that appeared at the last instant is replaced.
+type MoveFileOutput struct {
+	Entry
+	ReplacedFileID int64 `json:"replaced_file_id,omitempty" jsonschema:"id of a file this move replaced; tell the user, the old content may be in the file's version history"`
+}
+
 // MoveFile renames and/or moves a file.
-func (s *Server) MoveFile(ctx context.Context, _ *mcp.CallToolRequest, in MoveFileInput) (*mcp.CallToolResult, Entry, error) {
+func (s *Server) MoveFile(ctx context.Context, _ *mcp.CallToolRequest, in MoveFileInput) (*mcp.CallToolResult, MoveFileOutput, error) {
 	if in.ToFolderID == nil && in.NewName == "" {
-		return nil, Entry{}, fmt.Errorf("provide new_name, to_folder_id, or both")
+		return nil, MoveFileOutput{}, fmt.Errorf("provide new_name, to_folder_id, or both")
 	}
 	md, err := s.client.RenameFile(ctx, in.FileID, in.ToFolderID, in.NewName)
 	if err != nil {
-		return nil, Entry{}, err
+		return nil, MoveFileOutput{}, err
 	}
-	return nil, Entry{Name: md.Name, ID: md.FileID, IsFolder: false, Size: md.Size, ContentType: md.ContentType}, nil
+	return nil, MoveFileOutput{
+		Entry:          Entry{Name: md.Name, ID: md.FileID, IsFolder: false, Size: md.Size, ContentType: md.ContentType},
+		ReplacedFileID: md.DeletedFileID,
+	}, nil
 }
 
 // MoveFolderInput renames and/or moves a folder. ToFolderID is a pointer for

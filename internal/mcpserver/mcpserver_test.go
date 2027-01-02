@@ -507,16 +507,44 @@ func TestMoveFile_RequiresAnArgument(t *testing.T) {
 
 func int64Ptr(v int64) *int64 { return &v }
 
+// nameFree answers the lookups made before a move so that the name is free, and
+// passes the move itself to h.
+func nameFree(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/checksumfile", "/listfolder":
+			io.WriteString(w, `{"result":0,"metadata":{"name":"current","parentfolderid":3}}`)
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// TestMoveFile_ReportsReplacedFile: a file created in the instant between the
+// name check and the move is replaced by pCloud; the user must hear about it.
+func TestMoveFile_ReportsReplacedFile(t *testing.T) {
+	s, _ := newServer(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"result":0,"metadata":{"name":"a.txt","fileid":1,"deletedfileid":77}}`)
+	}))
+	_, out, err := s.MoveFile(context.Background(), nil, MoveFileInput{FileID: 1, ToFolderID: int64Ptr(8)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ID != 1 || out.ReplacedFileID != 77 {
+		t.Errorf("out = %+v; want id 1 and replaced file 77", out)
+	}
+}
+
 // TestMoveFile_ToRoot pins that to_folder_id=0 means "move to the account
 // root" — a real destination — not "keep in place" (the old zero-sentinel bug).
 func TestMoveFile_ToRoot(t *testing.T) {
-	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+	s, _ := newServer(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		if got, ok := r.PostForm["tofolderid"]; !ok || got[0] != "0" {
 			t.Errorf("tofolderid = %v (present=%v); want explicit \"0\"", got, ok)
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"a.txt","fileid":1,"parentfolderid":0}}`)
-	})
+	}))
 	if _, _, err := s.MoveFile(context.Background(), nil, MoveFileInput{FileID: 1, ToFolderID: int64Ptr(0)}); err != nil {
 		t.Fatalf("MoveFile to root: %v", err)
 	}
@@ -532,12 +560,12 @@ func TestMoveFolder_RequiresAnArgument(t *testing.T) {
 }
 
 func TestMoveFolder(t *testing.T) {
-	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+	s, _ := newServer(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/renamefolder") {
 			t.Errorf("wrong endpoint: %s", r.URL.Path)
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"D2","folderid":3,"isfolder":true}}`)
-	})
+	}))
 	_, out, err := s.MoveFolder(context.Background(), nil, MoveFolderInput{FolderID: 3, NewName: "D2"})
 	if err != nil {
 		t.Fatalf("MoveFolder: %v", err)
@@ -551,13 +579,13 @@ func TestMoveFolder(t *testing.T) {
 // to the account root" — a real destination — not "keep in place" (the old
 // zero-sentinel bug), and the same pointer semantics apply to folders.
 func TestMoveFolder_ToRoot(t *testing.T) {
-	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+	s, _ := newServer(t, nameFree(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		if got, ok := r.PostForm["tofolderid"]; !ok || got[0] != "0" {
 			t.Errorf("tofolderid = %v (present=%v); want explicit \"0\"", got, ok)
 		}
 		io.WriteString(w, `{"result":0,"metadata":{"name":"D","folderid":1,"parentfolderid":0,"isfolder":true}}`)
-	})
+	}))
 	if _, _, err := s.MoveFolder(context.Background(), nil, MoveFolderInput{FolderID: 1, ToFolderID: int64Ptr(0)}); err != nil {
 		t.Fatalf("MoveFolder to root: %v", err)
 	}

@@ -199,14 +199,14 @@ func (s *Server) Register(m *mcp.Server, opts Options) {
 	add(r, spec{
 		name:        "pcloud_move_file",
 		title:       "Move or rename file",
-		description: "Rename and/or move a pCloud file. Set new_name to rename, to_folder_id to move (0 = account root); either or both may be provided. Omit to_folder_id to keep the file in its current folder.",
+		description: "Rename and/or move a pCloud file. Set new_name to rename, to_folder_id to move (0 = account root); either or both may be provided. Omit to_folder_id to keep the file in its current folder. Fails if the name is already taken there; nothing is replaced.",
 		effect:      additive,
 	}, s.MoveFile)
 
 	add(r, spec{
 		name:        "pcloud_move_folder",
 		title:       "Move or rename folder",
-		description: "Rename and/or move a pCloud folder. Set new_name to rename, to_folder_id to move (0 = account root); either or both may be provided. Omit to_folder_id to keep the folder where it is.",
+		description: "Rename and/or move a pCloud folder. Set new_name to rename, to_folder_id to move (0 = account root); either or both may be provided. Omit to_folder_id to keep the folder where it is. Fails if the name is already taken there.",
 		effect:      additive,
 	}, s.MoveFolder)
 
