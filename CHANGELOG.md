@@ -6,9 +6,13 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- `--read-only` (`PCLOUD_MCP_READ_ONLY`) exposes only the 6 tools that change nothing.
+- `--folder-id` (`PCLOUD_MCP_FOLDER_ID`) limits the server to one pCloud folder and everything below it.
 - Every tool now has a human-readable title.
 
 ### Changed
+- `serve` refuses unexpected arguments instead of ignoring them and everything after them.
+- The README says that this is a community project, not pCloud's own MCP service.
 - Internal: tools are declared in one registry, where a single field sets a tool's hints, and depend on
   a `pcloud.API` interface. Tool names, inputs, descriptions and hints are unchanged.
 

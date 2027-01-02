@@ -6,9 +6,13 @@ import (
 )
 
 // API is the set of account operations the MCP tools are built on. Client is
-// the real implementation.
+// the real implementation; package scope wraps one to confine it to a folder.
+//
+// The wrapper implements every method explicitly rather than embedding an API,
+// so adding a method here fails to compile until its access rule is decided.
 type API interface {
 	ListFolder(ctx context.Context, folderID int64, recursive bool) (*Metadata, error)
+	StatFolder(ctx context.Context, folderID int64) (*Metadata, error)
 	CreateFolder(ctx context.Context, parentID int64, name string) (*Metadata, error)
 	RenameFolder(ctx context.Context, folderID int64, toFolderID *int64, newName string) (*Metadata, error)
 	CopyFolder(ctx context.Context, folderID, toFolderID int64, newName string) (*Metadata, error)

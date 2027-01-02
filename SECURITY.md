@@ -28,6 +28,8 @@ below is the point of the project, not an afterthought.
 | OAuth robustness | Malformed `locationid` falls back to US instead of crashing the handler. | Handler crash on a non-numeric `locationid`. |
 | Download URL | `getfilelink` host+path validated structurally and the assembled URL's host re-checked. | Compromised/MITM upstream redirecting a download via `host@evil.com` URL confusion. |
 | Destructive ops | `delete_file` / `delete_folder` carry MCP `DestructiveHint`; recursion is explicit. | Silent destructive calls the host can't warn about. |
+| Read-only mode (optional) | `--read-only` registers only tools that change nothing. The same field sets a tool's hint and its availability, and a forgotten field counts as destructive. | An injected instruction deleting, overwriting, or sharing data. |
+| Folder limit (optional) | `--folder-id` traces every file and folder id through its parents before use and refuses anything outside the folder, or anything it cannot verify. | An injected instruction reaching the rest of the account. |
 | Auth model | OAuth only — no username/password flow. | A password sent as a URL query parameter leaks into logs and history. |
 | Supply chain | Build toolchain pinned to a release with current stdlib fixes; `govulncheck` is clean and gated in CI. | Known reachable stdlib CVEs. |
 
@@ -55,9 +57,13 @@ can reason about them:
   advice applies.
 - **The host approves tool calls.** Destructive and outward-facing tools are annotated, but enforcing
   "ask the user before deleting or sharing" lives in the MCP host (e.g. Claude's permission prompt),
-  not here.
+  not here. If you do not need those tools, `--read-only` removes them.
 - **Token scope.** A pCloud OAuth token is full-account. Treat the credentials file as a secret; revoke
-  the app authorization in pCloud settings to invalidate it.
+  the app authorization in pCloud settings to invalidate it. `--read-only` and `--folder-id` limit what
+  this server does, not what the token can do: whoever reads the credentials file has the whole account.
+- **Folder limit details.** A folder found inside the limit is trusted for 30 seconds, so one moved out
+  by another pCloud app stays reachable that long. Links created earlier keep working.
+  Read-only mode still returns temporary download and streaming links for files it can read.
 - **No per-file size cap.** A download mirrors whatever the remote tree contains; a hostile share could
   be large. Run with a destination on a volume you can afford, or review the listing first via
   `pcloud_list_folder`.

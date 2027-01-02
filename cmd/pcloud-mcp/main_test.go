@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/terraincognita07/pcloud-mcp/internal/httpserver"
-	"github.com/terraincognita07/pcloud-mcp/internal/mcpserver"
 	"github.com/terraincognita07/pcloud-mcp/internal/pcloud"
 )
 
@@ -21,7 +20,10 @@ import (
 func TestHTTPHandler_ReverseProxyHost(t *testing.T) {
 	const token = "0123456789abcdef0123"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := newMCPServer(pcloud.New("tok", pcloud.RegionUS), mcpserver.Options{Remote: true}, logger)
+	srv, err := newMCPServer(pcloud.New("tok", pcloud.RegionUS), true, limits{}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(httpserver.BearerAuth(token, newHTTPHandler(srv)))
 	defer ts.Close()
 

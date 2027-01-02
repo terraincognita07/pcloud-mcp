@@ -134,6 +134,18 @@ In Claude.ai → Settings → Connectors → add a custom MCP server:
 
 Then ask Claude: *"list my pCloud root folder"* to confirm.
 
+### Limit what the server can do (optional)
+
+Add either or both to `.env`, then run `docker compose up -d`:
+
+```sh
+PCLOUD_MCP_READ_ONLY=true        # only tools that change nothing
+PCLOUD_MCP_FOLDER_ID=123456789   # only this folder and everything below it
+```
+
+The startup log shows the limits in force. Reconnect the connector in Claude.ai afterwards so it picks
+up the new tool list. See [Limiting access](../README.md#limiting-access) for details.
+
 ### Uploading a file from a chat (optional)
 
 A file you attach in a Claude.ai chat lives in Claude's code-execution sandbox,

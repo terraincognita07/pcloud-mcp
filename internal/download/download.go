@@ -38,7 +38,8 @@ type Stats struct {
 	Bytes int64
 }
 
-// Source resolves and fetches remote files.
+// Source resolves and fetches remote files. Taking an interface keeps access
+// rules in force here: a client confined by package scope checks every file.
 type Source interface {
 	GetFileLink(ctx context.Context, fileID int64, forceDl bool) (string, error)
 	Download(ctx context.Context, fileURL string, w io.Writer) (int64, error)
