@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -515,8 +516,11 @@ func TestGetMediaLink(t *testing.T) {
 }
 
 func TestDownloadFile(t *testing.T) {
+	size := 7
 	s, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/checksumfile":
+			fmt.Fprintf(w, `{"result":0,"metadata":{"name":"x.txt","fileid":1,"size":%d}}`, size)
 		case strings.HasSuffix(r.URL.Path, "/getfilelink"):
 			io.WriteString(w, `{"result":0,"hosts":["cdn"],"path":"/dl/x"}`)
 		case strings.HasPrefix(r.URL.Path, "/dl/"):
@@ -536,6 +540,17 @@ func TestDownloadFile(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(dest, "x.txt"))
 	if string(b) != "payload" {
 		t.Errorf("file content = %q", b)
+	}
+
+	size = 8
+	if _, _, err := s.DownloadFile(context.Background(), nil, DownloadFileInput{FileID: 1, Name: "y.txt", Destination: dest}); err == nil {
+		t.Error("accepted a file shorter than pCloud says")
+	}
+	if _, _, err := s.DownloadFile(context.Background(), nil, DownloadFileInput{FileID: 1, Name: "../y.txt", Destination: filepath.Join(dest, "new")}); err == nil {
+		t.Error("accepted an unsafe name")
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 1 {
+		t.Errorf("refused downloads left something behind: %v", entries)
 	}
 }
 

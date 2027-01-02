@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -175,7 +176,7 @@ func TestFile_ConcurrentDownloadsOneWins(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		go func() {
-			_, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10})
+			_, err := d.File(context.Background(), &pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3})
 			errs <- err
 		}()
 	}
@@ -192,7 +193,7 @@ func TestFile_ConcurrentDownloadsOneWins(t *testing.T) {
 // keeps its content, and nothing is written through a symlink.
 func TestFolder_LocalObstacles(t *testing.T) {
 	tree := &pcloud.Metadata{IsFolder: true, Contents: []pcloud.Metadata{
-		{Name: "sub", IsFolder: true, Contents: []pcloud.Metadata{{Name: "a.txt", FileID: 10}}},
+		{Name: "sub", IsFolder: true, Contents: []pcloud.Metadata{{Name: "a.txt", FileID: 10, Size: 3}}},
 	}}
 	write := func(t *testing.T, path string) {
 		t.Helper()
@@ -253,14 +254,16 @@ func TestFolder_LocalObstacles(t *testing.T) {
 // TestFolder_ChecksEverythingFirst: a problem known from the listing must not
 // surface after part of the tree is already on disk.
 func TestFolder_ChecksEverythingFirst(t *testing.T) {
-	good := pcloud.Metadata{Name: "a.txt", FileID: 10}
+	good := pcloud.Metadata{Name: "a.txt", FileID: 10, Size: 3}
 	deep := func(bad pcloud.Metadata) *pcloud.Metadata {
 		return &pcloud.Metadata{Contents: []pcloud.Metadata{good, {Name: "sub", IsFolder: true, Contents: []pcloud.Metadata{good, bad}}}}
 	}
 	trees := map[string]*pcloud.Metadata{
-		"unsafe file name":   deep(pcloud.Metadata{Name: "call 12:30.txt", FileID: 10}),
+		"unsafe file name":   deep(pcloud.Metadata{Name: "call 12:30.txt", FileID: 10, Size: 3}),
 		"unsafe folder name": deep(pcloud.Metadata{Name: "..", IsFolder: true}),
-		"taken file name":    deep(pcloud.Metadata{Name: "taken.txt", FileID: 10}),
+		"too long file name": deep(pcloud.Metadata{Name: strings.Repeat("я", 150), FileID: 10}),
+		"name listed twice":  deep(good),
+		"taken file name":    deep(pcloud.Metadata{Name: "taken.txt", FileID: 10, Size: 3}),
 	}
 	for name, tree := range trees {
 		t.Run(name, func(t *testing.T) {
@@ -305,12 +308,24 @@ func TestFolder_SizeMismatch(t *testing.T) {
 	}
 }
 
+// TestFile_WrongSizeIsRefused: too much is as wrong as too little, also for a file
+// listed as empty.
+func TestFile_WrongSizeIsRefused(t *testing.T) {
+	for _, size := range []int64{0, 2, 4} {
+		base := t.TempDir()
+		_, err := newIn(t, stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: "a", FileID: 10, Size: size})
+		if entries, _ := os.ReadDir(base); err == nil || len(entries) != 0 {
+			t.Errorf("3 bytes for a listed size of %d: err = %v, on disk %v", size, err, entries)
+		}
+	}
+}
+
 // TestFile_LongName: the temp file must fit wherever the final name does. 240
 // bytes is under the usual limit of 255, also as 120 two-byte letters.
 func TestFile_LongName(t *testing.T) {
 	for _, name := range []string{strings.Repeat("a", 240), strings.Repeat("я", 120)} {
 		base := t.TempDir()
-		if _, err := newIn(t, stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: name, FileID: 10}); err != nil {
+		if _, err := newIn(t, stubSource{"10": func(w io.Writer) { io.WriteString(w, "aaa") }}, base).File(context.Background(), &pcloud.Metadata{Name: name, FileID: 10, Size: 3}); err != nil {
 			t.Errorf("name of %d bytes: %v", len(name), err)
 		}
 	}
@@ -474,6 +489,9 @@ func TestFile_Single(t *testing.T) {
 	}
 	if readFile(t, filepath.Join(base, "a.txt")) != "aaa" {
 		t.Error("content mismatch")
+	}
+	if fi, err := os.Stat(filepath.Join(base, "a.txt")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, err = %v; want a file only its owner can read", fi.Mode(), err)
 	}
 }
 

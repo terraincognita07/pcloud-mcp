@@ -216,12 +216,11 @@ func (c *Client) do(req *http.Request, method string, out interface{}) error {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		err = guard.explain(err)
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" { // never reached pCloud
-			return fmt.Errorf("pcloud %s: %w", method, err)
+			return fmt.Errorf("pcloud %s: %w", method, guard.explain(err))
 		}
-		return noAnswer(method, err)
+		return noAnswer(method, guard.explain(err))
 	}
 	defer resp.Body.Close()
 

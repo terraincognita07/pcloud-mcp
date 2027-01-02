@@ -127,3 +127,26 @@ func TestOAuthExchangeHasDeadline(t *testing.T) {
 		t.Errorf("err = %v; want the transport's error", err)
 	}
 }
+
+// TestDownload_ClientHangsUp: the MCP SDK cancels a call with io.EOF as the cause
+// when the client disconnects. That must not pass for the end of the file.
+func TestDownload_ClientHangsUp(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write(make([]byte, 100))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancelCause(context.Background())
+	n, err := c.Download(ctx, c.scheme+"://"+c.host+"/f", writerFunc(func(p []byte) (int, error) {
+		cancel(io.EOF) // the first bytes are here, the rest never comes
+		return len(p), nil
+	}))
+	if n != 100 || !errors.Is(err, context.Canceled) {
+		t.Errorf("n = %d, err = %v; want 100 and context.Canceled", n, err)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
