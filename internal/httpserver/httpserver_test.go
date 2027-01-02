@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -213,33 +214,54 @@ func TestNewServer_WiresReadHeaderTimeout(t *testing.T) {
 }
 
 // TestRefusalsAreLogged: the owner can see that somebody is refused and why, in
-// few lines, and no line contains the token that was sent.
+// few lines and without waiting for the next refusal.
 func TestRefusalsAreLogged(t *testing.T) {
-	var out strings.Builder
-	l := &refusalLog{logger: slog.New(slog.NewTextHandler(&out, nil)), every: time.Hour}
-	l.add(true)
-	for range 500 {
+	synctest.Test(t, func(t *testing.T) {
+		var out strings.Builder
+		l := &refusalLog{logger: slog.New(slog.NewTextHandler(&out, nil)), every: time.Minute}
+		expect := func(when, want string) {
+			t.Helper()
+			synctest.Wait()
+			l.mu.Lock() // the timer writes under it
+			got := out.String()
+			out.Reset()
+			l.mu.Unlock()
+			if want == "" && got != "" || want != "" && (strings.Count(got, "\n") != 1 || !strings.Contains(got, want)) {
+				t.Errorf("%s: log = %q; want %q", when, got, want)
+			}
+		}
+		l.add(true)
+		expect("first refusal", "without_token=1 wrong_token=0")
+		l.add(true)
+		for range 500 {
+			l.add(false)
+		}
+		expect("burst", "")
+		time.Sleep(time.Minute)
+		expect("a minute later", "without_token=1 wrong_token=500")
 		l.add(false)
-	}
-	if got := strings.Count(out.String(), "\n"); got != 1 {
-		t.Errorf("%d lines for a burst; want 1", got)
-	}
-	l.every = 0
-	l.add(true)
-	if !strings.Contains(out.String(), "without_token=1 wrong_token=500") {
-		t.Errorf("the next line must account for the burst:\n%s", out.String())
-	}
+		expect("still within the next minute", "")
+		time.Sleep(time.Minute)
+		expect("end of that minute", "without_token=0 wrong_token=1")
+		time.Sleep(time.Hour)
+		expect("nothing refused", "")
+		l.add(true)
+		expect("after a quiet time", "without_token=1 wrong_token=0")
+		time.Sleep(time.Minute) // let the last timer end
+	})
+}
 
-	out.Reset()
+// TestRefusalLogHasNoToken goes through the handler.
+func TestRefusalLogHasNoToken(t *testing.T) {
+	var out strings.Builder
 	h := BearerAuth("s3cret", okHandler, slog.New(slog.NewTextHandler(&out, nil)))
-	do(t, h, "Bearer almost-the-secret")
-	if got := out.String(); !strings.Contains(got, "wrong_token=1") || strings.Contains(got, "almost") {
-		t.Errorf("log = %q; want the refusal without the token", got)
-	}
-	out.Reset()
 	do(t, h, "Bearer s3cret")
 	if out.String() != "" {
 		t.Errorf("an accepted request was logged as refused: %q", out.String())
+	}
+	do(t, h, "Bearer almost-the-secret")
+	if got := out.String(); !strings.Contains(got, "wrong_token=1") || strings.Contains(got, "almost") {
+		t.Errorf("log = %q; want the refusal without the token", got)
 	}
 }
 

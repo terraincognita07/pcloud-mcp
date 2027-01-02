@@ -71,14 +71,15 @@ func BearerAuth(token string, next http.Handler, logger *slog.Logger) http.Handl
 	})
 }
 
-// refusalLog counts refused requests and reports them at a limited rate. The
-// token sent is never logged: a wrong one is often a real secret, mistyped.
+// refusalLog reports refused requests: the first one at once, those that follow
+// summed up at the end of each interval. The token sent is never logged: a wrong
+// one is often a real secret, mistyped.
 type refusalLog struct {
 	logger *slog.Logger
 	every  time.Duration
 
 	mu             sync.Mutex
-	last           time.Time
+	waiting        bool // a report is due at the end of the running interval
 	missing, wrong int
 }
 
@@ -90,11 +91,25 @@ func (l *refusalLog) add(missing bool) {
 	} else {
 		l.wrong++
 	}
-	if !l.last.IsZero() && time.Since(l.last) < l.every {
+	if !l.waiting {
+		l.report()
+	}
+}
+
+// report logs what was counted and starts the next interval; if nothing was, the
+// log goes quiet until the next refusal. l.mu must be held.
+func (l *refusalLog) report() {
+	l.waiting = l.missing+l.wrong > 0
+	if !l.waiting {
 		return
 	}
 	l.logger.Warn("refused requests (HTTP 401)", "without_token", l.missing, "wrong_token", l.wrong)
-	l.last, l.missing, l.wrong = time.Now(), 0, 0
+	l.missing, l.wrong = 0, 0
+	time.AfterFunc(l.every, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.report()
+	})
 }
 
 // bearerToken extracts the token from an Authorization header value, accepting
