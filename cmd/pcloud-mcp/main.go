@@ -159,27 +159,27 @@ const serverInstructions = "Tools for a pCloud account. List, organize, delete, 
 	"Deleting moves items to pCloud Trash, recoverable for a limited, plan-dependent " +
 	"period before permanent purge; do not rely on Trash as a backup."
 
-// newMCPServer builds the MCP server with the tool set for the given mode.
-func newMCPServer(client *pcloud.Client, mode mcpserver.Mode, logger *slog.Logger) *mcp.Server {
+// newMCPServer builds the MCP server with the tool set that opts allows.
+func newMCPServer(client pcloud.API, opts mcpserver.Options, logger *slog.Logger) *mcp.Server {
 	impl := &mcp.Implementation{Name: "pcloud", Title: "pCloud", Version: version}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{
 		Logger:       logger,
 		Instructions: serverInstructions,
 	})
-	mcpserver.New(client).RegisterMode(srv, mode)
+	mcpserver.New(client).Register(srv, opts)
 	return srv
 }
 
 // serveStdio runs the full (local) tool set over stdio.
-func serveStdio(ctx context.Context, client *pcloud.Client, logger *slog.Logger) error {
-	srv := newMCPServer(client, mcpserver.ModeLocal, logger)
+func serveStdio(ctx context.Context, client pcloud.API, logger *slog.Logger) error {
+	srv := newMCPServer(client, mcpserver.Options{}, logger)
 	logger.Info("pcloud-mcp serving over stdio", "version", version)
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 
 // serveHTTP runs the remote tool set over bearer-authenticated HTTP. The token
 // comes from PCLOUD_MCP_TOKEN; httpserver.Serve refuses to start without it.
-func serveHTTP(ctx context.Context, addr string, client *pcloud.Client, logger *slog.Logger) error {
+func serveHTTP(ctx context.Context, addr string, client pcloud.API, logger *slog.Logger) error {
 	token := os.Getenv("PCLOUD_MCP_TOKEN")
 	if token == "" {
 		return fmt.Errorf("HTTP mode requires PCLOUD_MCP_TOKEN (a long random secret clients send as a bearer token)")
@@ -189,7 +189,7 @@ func serveHTTP(ctx context.Context, addr string, client *pcloud.Client, logger *
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
 
-	srv := newMCPServer(client, mcpserver.ModeRemote, logger)
+	srv := newMCPServer(client, mcpserver.Options{Remote: true}, logger)
 	return httpserver.Serve(ctx, addr, token, newHTTPHandler(srv), logger)
 }
 

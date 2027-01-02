@@ -21,7 +21,7 @@ import (
 func TestHTTPHandler_ReverseProxyHost(t *testing.T) {
 	const token = "0123456789abcdef0123"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := newMCPServer(pcloud.New("tok", pcloud.RegionUS), mcpserver.ModeRemote, logger)
+	srv := newMCPServer(pcloud.New("tok", pcloud.RegionUS), mcpserver.Options{Remote: true}, logger)
 	ts := httptest.NewServer(httpserver.BearerAuth(token, newHTTPHandler(srv)))
 	defer ts.Close()
 
