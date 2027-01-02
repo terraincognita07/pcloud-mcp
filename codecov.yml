@@ -12,9 +12,8 @@ coverage:
       default:
         informational: true
 
-# main() and the OAuth browser-launch orchestration are I/O glue that is
-# exercised by a smoke test, not unit tests; excluding them keeps the percentage
-# honest about the logic that actually has assertions.
+# cmd is tested by running the real program (process_test.go). Coverage does not
+# see into that separate process, so counting the package would understate it.
 ignore:
   - "cmd/pcloud-mcp/**"
 

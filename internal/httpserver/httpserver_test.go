@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -103,24 +104,77 @@ func TestServe_RefusesShortToken(t *testing.T) {
 // validToken meets MinTokenLength for tests that need Serve to actually start.
 const validToken = "0123456789abcdef0123" // 20 chars
 
-// TestServe_StartsAndStops binds an ephemeral port, confirms it shuts down
-// cleanly when the context is cancelled, and that Serve returns without error.
-func TestServe_StartsAndStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, "127.0.0.1:0", validToken, okHandler, nil) }()
+// TestServe_FinishesStartedRequest: on cancellation the server stops accepting,
+// but a request already being handled gets its answer before Serve returns.
+func TestServe_FinishesStartedRequest(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
 
-	// Give it a moment to bind, then cancel.
-	time.Sleep(50 * time.Millisecond)
-	cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	slow := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		io.WriteString(w, "finished")
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, addr, validToken, slow, nil) }()
+
+	answer := make(chan string, 1)
+	go func() {
+		for range 200 { // until the listener is up
+			req, _ := http.NewRequest(http.MethodGet, "http://"+addr, nil)
+			req.Header.Set("Authorization", "Bearer "+validToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				select {
+				case <-started:
+					answer <- err.Error()
+					return
+				case <-time.After(10 * time.Millisecond):
+					continue
+				}
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			answer <- string(body)
+			return
+		}
+		answer <- "the server never came up"
+	}()
 
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("Serve returned error on clean shutdown: %v", err)
+	case <-started:
+	case got := <-answer:
+		t.Fatal(got)
+	}
+	cancel()
+	refused := false
+	for deadline := time.Now().Add(3 * time.Second); !refused && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		c, err := net.Dial("tcp", addr)
+		if refused = err != nil; !refused {
+			c.Close()
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Serve did not return after context cancellation")
+	}
+	if !refused {
+		t.Error("still accepting connections after cancellation")
+	}
+	select {
+	case err := <-served:
+		t.Errorf("Serve returned (%v) while a request was being handled", err)
+	default:
+	}
+	close(release)
+	if got := <-answer; got != "finished" {
+		t.Errorf("started request got %q; want its answer", got)
+	}
+	if err := <-served; err != nil {
+		t.Errorf("Serve: %v", err)
 	}
 }
 
