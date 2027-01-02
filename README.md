@@ -91,6 +91,12 @@ you chose. The full hardening table — each control and the class of attack it 
 
 ### Install
 
+> [!IMPORTANT]
+> This page describes `main`, which is ahead of the latest release, v0.5.1. That release does not know
+> `--local-dir`, `--read-only` and `--folder-id`, so the configuration below stops it from starting, and its
+> copies and uploads replace files with the same name. Until v0.7.0 is out, install with `@main` instead of
+> `@latest`. `pcloud-mcp version` shows what you have.
+
 ```sh
 go install github.com/terraincognita07/pcloud-mcp/cmd/pcloud-mcp@latest
 ```

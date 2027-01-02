@@ -76,7 +76,7 @@ CI runs build, vet, `gofmt`, race-enabled tests with coverage, `govulncheck`,
 ## Releasing (maintainers)
 
 1. Raise `version` in `cmd/pcloud-mcp/main.go`, give `[Unreleased]` in `CHANGELOG.md` that version and
-   the date, and merge.
+   the date, remove the note about an unreleased `main` from the README, and merge.
 2. Actions → **Release** → *Run workflow*. It builds and signs the files and creates a draft release.
 3. Check the draft under Releases and press *Publish release*. That creates the tag. A published release
    cannot be changed, so a mistake needs a new version.
